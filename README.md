@@ -96,10 +96,11 @@ If getting PyFstat from conda-forge, it already includes the required ephemeride
 
 ### Docker container
 
-Ready-to-use PyFstat containers are available at the [Packages](https://github.com/PyFstat/PyFstat/packages)
-page. A GitHub account together with a personal access token is required.
+Ready-to-use PyFstat containers are available from the GitHub Container registry
+(`ghcr.io/pyfstat/pyfstat`); see the [Packages](https://github.com/PyFstat/PyFstat/packages) page.
+For example: `docker pull ghcr.io/pyfstat/pyfstat:latest`.
 [Go to the wiki page](https://github.com/PyFstat/PyFstat/wiki/Containers)
-to learn how to pull them from the GitHub registry using `Docker` or `Singularity`.
+for more details on using them with `Docker` or `Singularity`.
 
 ### pip install from github
 
