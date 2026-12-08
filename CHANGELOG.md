@@ -1,9 +1,13 @@
 ## 2.5.0 (upcoming)
+
+ - Dropped python 3.10 support.
+ - Added python 3.14 support.
  - Fixed MCMC log-normal priors being evaluated as densities instead of log-densities.
  - Enabled new sampling interfaces through `bilby`.
    - Currently implemented by adding `.run_bilby()` methods to existing MCMC classes.
    - Note many supported samplers are not actually MCMC-based, e.g. nested sampling.
    - `MCMCFollowUpSearch.run_bilby()` currently not supported yet.
+ - Added AI use declaration.
 
 ## 2.4.0 [19/08/2026]
 
