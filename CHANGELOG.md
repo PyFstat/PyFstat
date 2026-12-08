@@ -1,8 +1,15 @@
+## 2.5.0 (upcoming)
+ - Fixed MCMC log-normal priors being evaluated as densities instead of log-densities.
+ - Enabled new sampling interfaces through `bilby`.
+   - Currently implemented by adding `.run_bilby()` methods to existing MCMC classes.
+   - Note many supported samplers are not actually MCMC-based, e.g. nested sampling.
+   - `MCMCFollowUpSearch.run_bilby()` currently not supported yet.
+
 ## 2.4.0 [19/08/2026]
 
  - Dropped python 3.9 support.
  - Full support for `F3` and higher spin-downs through `signal_parameters` dictionaries in Writer and derived classes.
- - Flexible parameters dictionary suppport also in search classes.
+ - Flexible parameters dictionary support also in search classes.
  - Improved error checking on MCMC prior bounds.
  - Fixed numerical overflow problems in `plot_spectrogram()`.
  - Fixed `MCMCGlitchSearch` cumulative 2F plot to include `F1` glitch steps.
