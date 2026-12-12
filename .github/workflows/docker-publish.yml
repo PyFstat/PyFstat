@@ -72,10 +72,11 @@ jobs:
           echo "image_id=$IMAGE_ID" >> "$GITHUB_OUTPUT"
           echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
 
-      # Only attest releases (version tags), not every push to master:
+      # TEMPORARY (for testing): attest every push, also to master.
+      # Revert the commit that introduced this to attest only releases (version tags),
+      # as recommended in
       # https://docs.github.com/en/actions/concepts/security/artifact-attestations
       - name: Attest build provenance
-        if: startsWith(github.ref, 'refs/tags/')
         uses: actions/attest@v4
         with:
           subject-name: ${{ steps.push.outputs.image_id }}
