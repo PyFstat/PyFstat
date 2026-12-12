@@ -31,7 +31,9 @@ jobs:
             fetch-depth: 0
 
       - name: Build image
-        run: docker build . --file Dockerfile --tag $IMAGE_NAME
+        # --provenance=false: BuildKit otherwise pushes an OCI index with an attestation
+        # manifest, and GitHub then ignores the LABELs in the Dockerfile for the package page.
+        run: docker build . --file Dockerfile --tag $IMAGE_NAME --provenance=false
 
       - name: Log into registry
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
