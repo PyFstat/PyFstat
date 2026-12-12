@@ -27,6 +27,9 @@ jobs:
       # needed by actions/attest (keyless signing via GitHub OIDC, no secrets or keys to manage)
       id-token: write
       attestations: write
+      # lets actions/attest create "linked artifacts" storage records for the pushed image
+      # (without it the attest step only prints a non-fatal warning)
+      artifact-metadata: write
 
     steps:
       - uses: actions/checkout@v7
