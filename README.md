@@ -102,6 +102,10 @@ For example: `docker pull ghcr.io/pyfstat/pyfstat/pyfstat:latest`.
 [Go to the wiki page](https://github.com/PyFstat/PyFstat/wiki/Containers)
 for more details on using them with `Docker` or `Singularity`.
 
+The images come with signed build provenance attestations, which can be checked with the
+[GitHub CLI](https://cli.github.com/), e.g.:
+`gh attestation verify oci://ghcr.io/pyfstat/pyfstat/pyfstat:latest --repo PyFstat/PyFstat`.
+
 ### pip install from github
 
 Development versions of PyFstat can also be easily installed by

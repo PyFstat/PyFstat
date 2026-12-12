@@ -24,6 +24,10 @@ jobs:
     permissions:
       contents: read
       packages: write
+      # needed by actions/attest-build-provenance (keyless signing via GitHub OIDC,
+      # no secrets or keys to manage)
+      id-token: write
+      attestations: write
 
     steps:
       - uses: actions/checkout@v7
@@ -31,12 +35,16 @@ jobs:
             fetch-depth: 0
 
       - name: Build image
-        run: docker build . --file Dockerfile --tag $IMAGE_NAME
+        # --provenance=false: BuildKit's own (unsigned) attestation would turn the push
+        # into an OCI index, and GitHub then ignores the Dockerfile LABELs for the package
+        # page. The signed provenance is created by the attest step below instead.
+        run: docker build . --file Dockerfile --tag $IMAGE_NAME --provenance=false
 
       - name: Log into registry
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
 
       - name: Push image
+        id: push
         run: |
           IMAGE_ID=ghcr.io/${{ github.repository }}/$IMAGE_NAME
 
@@ -56,4 +64,18 @@ jobs:
           echo VERSION=$VERSION
 
           docker tag $IMAGE_NAME $IMAGE_ID:$VERSION
-          docker push $IMAGE_ID:$VERSION
+          set -o pipefail
+          docker push $IMAGE_ID:$VERSION 2>&1 | tee push.log
+
+          # Pass image name and the pushed digest on to the attestation step
+          DIGEST=$(grep -oE 'digest: sha256:[0-9a-f]{64}' push.log | tail -n 1 | cut -d' ' -f2)
+          [ -n "$DIGEST" ] || { echo "Could not determine pushed digest"; exit 1; }
+          echo "image_id=$IMAGE_ID" >> "$GITHUB_OUTPUT"
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-name: ${{ steps.push.outputs.image_id }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
