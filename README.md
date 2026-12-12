@@ -102,9 +102,11 @@ For example: `docker pull ghcr.io/pyfstat/pyfstat/pyfstat:latest`.
 [Go to the wiki page](https://github.com/PyFstat/PyFstat/wiki/Containers)
 for more details on using them with `Docker` or `Singularity`.
 
-The images come with signed build provenance attestations, which can be checked with the
+Images of tagged releases come with signed build provenance attestations (the `latest` image,
+built from the `master` branch, does not), which can be checked with the
 [GitHub CLI](https://cli.github.com/), e.g.:
-`gh attestation verify oci://ghcr.io/pyfstat/pyfstat/pyfstat:latest --repo PyFstat/PyFstat`.
+`gh attestation verify oci://ghcr.io/pyfstat/pyfstat/pyfstat:VERSION --repo PyFstat/PyFstat`
+(you may need to run `docker login ghcr.io` first).
 
 ### pip install from github
 
