@@ -272,3 +272,49 @@ def test_mcmc_old_data_not_reused_if_any_sft_file_is_newer(tmp_path):
     os.utime(data.sftfilenames[1], (newer, newer))
     second = mcmc(pyfstat.MCMCSearch, data, tmp_path)
     assert second._check_old_data_is_okay_to_use() is False
+
+
+@pytest.mark.parametrize("clean", [True, False])
+def test_grid_search_input_and_output_options(two_ifo_data, tmp_path, clean):
+    no_cover = {"minCoverFreq": None, "maxCoverFreq": None}
+    dF0 = 2.0**-20
+    F0s = (30.0 - 2 * dF0, 30.0 + 2 * dF0, dF0)
+    args = grid_args(two_ifo_data, tmp_path, clean=clean, **{**no_cover, "F0s": F0s})
+    search = pyfstat.GridSearch(**args, BSGL=True)
+    search.run()
+    assert len(search.data) == 5
+    search.generate_loudest()
+    arrays = {**args, "F0s": np.linspace(*F0s[:2], 5), "input_arrays": True}
+    data = pyfstat.GridSearch(**{**arrays, "label": "arr"}).run(return_data=True)
+    np.testing.assert_allclose(data["twoF"], search.data["twoF"], rtol=1e-6)
+    rerun = pyfstat.GridSearch(**args, BSGL=True).run(return_data=True)
+    np.testing.assert_allclose(rerun["twoF"], search.data["twoF"], rtol=1e-6)
+    if clean:
+        tsearch = pyfstat.TransientGridSearch(
+            **grid_args(two_ifo_data, tmp_path, label="tclean", clean=True)
+        )
+        tsearch.run()
+        assert len(tsearch.data) == 1
+
+
+def test_plot_2D_key_order(two_ifo_data, tmp_path):
+    dF0 = 2.0**-20
+    dF1 = 2.0**-33
+    search = pyfstat.GridSearch(
+        **grid_args(
+            two_ifo_data,
+            tmp_path,
+            F0s=[30.0 - 2 * dF0, 30.0 + 2 * dF0, dF0],
+            F1s=[-3 * dF1, -1 * dF1, dF1],
+        )
+    )
+    search.run()
+    Zs = [
+        np.array(search.plot_2D(x, y, savefig=False).collections[0].get_array())
+        for x, y in (("F0", "F1"), ("F1", "F0"))
+    ]
+    np.testing.assert_array_equal(Zs[0].reshape(5, 3), Zs[1].reshape(3, 5).T)
+    search.plot_2D("F0", "F1", savefig=False, add_mismatch=(30.0, -1e-10, 4 * DAY))
+    fig, ax = plt.subplots()
+    search.plot_1D("F0", ax=ax, savefig=True)
+    plt.close(fig)

@@ -122,7 +122,11 @@ class GridSearch(BaseSearchClass):
 
     def _get_search_ranges(self):
         if (self.minCoverFreq is None) or (self.maxCoverFreq is None):
-            return {key: getattr(self, key + "s") for key in self.search_keys}
+            search_ranges = {}
+            for key in self.search_keys:
+                points = self._get_array_from_tuple(np.atleast_1d(getattr(self, key)))
+                search_ranges[key] = [float(np.min(points)), float(np.max(points))]
+            return search_ranges
         else:
             return None
 
@@ -207,7 +211,7 @@ class GridSearch(BaseSearchClass):
                 self._get_array_from_tuple(np.atleast_1d(getattr(self, sl)))
             )
         self.coord_arrays = coord_arrays
-        self.total_iterations = np.prod([len(ca) for ca in coord_arrays])
+        self.total_iterations = int(np.prod([len(ca) for ca in coord_arrays]))
 
         if not self.clean:
             input_data = []
@@ -220,6 +224,10 @@ class GridSearch(BaseSearchClass):
                 }
             )
             self.input_data = np.array(input_data, dtype=input_dtype)
+
+    def _get_iterable(self):
+        """All grid points, without keeping them in memory in the `clean` case."""
+        return itertools.product(*self.coord_arrays) if self.clean else self.input_data
 
     def check_old_data_is_okay_to_use(self):
         """Check if an existing output file matches this search and reuse the results.
@@ -391,19 +399,15 @@ class GridSearch(BaseSearchClass):
         """
         self._get_input_data_array()
 
-        if self.clean:
-            iterable = itertools.product(*self.coord_arrays)
-        else:
-            old_data = self.check_old_data_is_okay_to_use()
-            iterable = self.input_data
-
-            if old_data is not False:
-                self.data = old_data
-                return
+        old_data = self.check_old_data_is_okay_to_use()
+        if old_data is not False:
+            self.data = old_data
+            return old_data if return_data else None
+        iterable = self._get_iterable()
 
         logger.info(
             "Running search over a total of {:d} grid points...".format(
-                np.shape(iterable)[0]
+                self.total_iterations
             )
         )
         output_dtype = np.dtype(
@@ -412,11 +416,9 @@ class GridSearch(BaseSearchClass):
                 "formats": np.repeat(float, len(self.output_keys)),
             }
         )
-        data = np.zeros(len(self.input_data), dtype=output_dtype)
+        data = np.zeros(self.total_iterations, dtype=output_dtype)
 
-        for n, vals in enumerate(
-            tqdm(iterable, total=getattr(self, "total_iterations", None))
-        ):
+        for n, vals in enumerate(tqdm(iterable, total=self.total_iterations)):
             data = self._get_single_cand_results(data, n, vals)
 
         if return_data:
@@ -573,6 +575,8 @@ class GridSearch(BaseSearchClass):
             plt.rcParams["agg.path.chunksize"] = agg_chunksize
         if ax is None:
             fig, ax = plt.subplots()
+        else:
+            fig = ax.figure
         # x = np.unique(self.data[xkey]) # this doesn't work for multi-dim searches!
         x = self.data[xkey]
         if x0:
@@ -686,6 +690,8 @@ class GridSearch(BaseSearchClass):
         """
         if ax is None:
             fig, ax = plt.subplots()
+        else:
+            fig = ax.figure
         flat_idxs = [self.search_keys.index(k) for k in flat_keys]
 
         x = np.unique(self.data[xkey])
@@ -700,7 +706,11 @@ class GridSearch(BaseSearchClass):
 
         Y, X = np.meshgrid(y, x)
         shape = [len(x), len(y)] + [len(v) for v in flat_vals]
-        Z = z.reshape(shape)
+        # the data is ordered as the product grid over self.search_keys
+        if self.search_keys.index(xkey) < self.search_keys.index(ykey):
+            Z = z.reshape(shape)
+        else:
+            Z = np.swapaxes(z.reshape([len(y), len(x)] + shape[2:]), 0, 1)
 
         if len(rel_flat_idxs) > 0:
             Z = flatten_method(Z, axis=tuple(rel_flat_idxs))
@@ -730,7 +740,7 @@ class GridSearch(BaseSearchClass):
                 cb.set_label(self.tex_labels[self.detstat])
 
         if add_mismatch:
-            self.add_mismatch_to_ax(ax, x, y, xkey, ykey, *add_mismatch)
+            self._add_mismatch_to_ax(ax, x, y, xkey, ykey, *add_mismatch)
 
         if x[-1] > x[0]:
             ax.set_xlim(x[0] * xrescale, x[-1] * xrescale)
@@ -808,11 +818,8 @@ class GridSearch(BaseSearchClass):
     def generate_loudest(self):
         """Use ComputeFstatistic_v2 executable to produce a .loudest file"""
         max_params = self.get_max_twoF()
-        if "twoF" in max_params.keys():
-            max_params.pop("twoF")
-        for key in [self.detstat, "t0_ML", "tau_ML", "t0_MP", "tau_MP"]:
-            if key in max_params.keys():
-                max_params.pop(key)
+        # only keep the parameter space point, no detection statistics etc
+        max_params = {key: max_params[key] for key in self.search_keys}
         max_params = self.translate_keys_to_lal(max_params)
         self.loudest_file = utils.generate_loudest_file(
             max_params=max_params,
@@ -1173,7 +1180,7 @@ class TransientGridSearch(GridSearch):
         old_data = self.check_old_data_is_okay_to_use()
         if old_data is not False:
             self.data = old_data
-            return
+            return old_data if return_data else None
 
         output_dtype = np.dtype(
             {
@@ -1181,14 +1188,15 @@ class TransientGridSearch(GridSearch):
                 "formats": np.repeat(float, len(self.output_keys)),
             }
         )
-        data = np.zeros(len(self.input_data), dtype=output_dtype)
+        data = np.zeros(self.total_iterations, dtype=output_dtype)
         self.timingFstatMap = 0.0
         logger.info(
             "Running search over a total of {:d} grid points...".format(
-                np.shape(self.input_data)[0]
+                self.total_iterations
             )
         )
-        for n, vals in enumerate(tqdm(self.input_data)):
+        iterable = self._get_iterable()
+        for n, vals in enumerate(tqdm(iterable, total=self.total_iterations)):
             data = self._get_single_cand_results(data, n, vals)
             if self.outputAtoms:
                 self.search.write_atoms_to_file(os.path.splitext(self.out_file)[0])
@@ -1502,10 +1510,12 @@ class SearchOverGridFile(TransientGridSearch):
         """
 
         logger.info("Generating input data array from loaded grid.")
-        self.coord_arrays = self.grid
+        self.input_data = self.grid
         self.total_iterations = len(self.grid)
-        if not self.clean:
-            self.input_data = self.grid
+
+    def _get_iterable(self):
+        # not a product grid
+        return self.input_data
 
 
 class SliceGridSearch(DefunctClass):
