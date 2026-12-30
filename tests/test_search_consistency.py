@@ -399,3 +399,32 @@ def test_bilby_noise_log_likelihood_detector_and_precision(two_ifo_data, tmp_pat
     norm = 1800.0 * sqrtSX**2 / 2.0
     expected = float(-np.sum(power / norm + np.log(np.pi * norm)))
     assert lnL_low == pytest.approx(expected, rel=1e-7)
+
+
+def test_followup_with_run_setup(two_ifo_data, tmp_path):
+    search = mcmc(pyfstat.MCMCFollowUpSearch, two_ifo_data, tmp_path)
+    search.run(
+        run_setup=[(2, 2), ((2, 2), 1, True)], plot_walkers=False, save_loudest=False
+    )
+    assert search.nsegs == 1
+
+
+def test_write_par_includes_theta0_idx(two_ifo_data, tmp_path):
+    search = mcmc(
+        pyfstat.MCMCGlitchSearch,
+        two_ifo_data,
+        tmp_path,
+        nglitch=1,
+        extra_prior={
+            "delta_F0": 0.0,
+            "delta_F1": 0.0,
+            "tglitch": float(T0 + 2 * DAY),
+        },
+    )
+    search.run(plot_walkers=False, save_loudest=False, export_samples=False)
+    search.write_par()
+    par_file = tmp_path / "mcmc_median.par"
+    lines = [
+        line for line in par_file.read_text().splitlines() if not line.startswith("#")
+    ]
+    assert any(line.startswith("theta0_idx = 0") for line in lines)

@@ -2245,8 +2245,8 @@ class MCMCSearch(BaseSearchClass):
             if method == "twoFmax":
                 f.write("MaxtwoF = {}\n".format(max_twoF))
             f.write("tref = {}\n".format(self.tref))
-            if hasattr(self, "theta0_index"):
-                f.write("theta0_index = {}\n".format(self.theta0_idx))
+            if hasattr(self, "theta0_idx"):
+                f.write("theta0_idx = {}\n".format(self.theta0_idx))
             if method in ["median", "mean"]:
                 for key, stat_d in summary_stats.items():
                     f.write(
@@ -3228,6 +3228,8 @@ class MCMCFollowUpSearch(MCMCSemiCoherentSearch, core.DeprecatedClass):
             See `pyfstat.optimal_setup_functions.get_optimal_setup`.
         """
 
+        if not hasattr(self, "scatter_val"):
+            self.scatter_val = 1e-10  # same default as in setup_initialisation()
         self.nsegs = 1
         self._set_likelihoodcoef()
         self._initiate_search_object()
@@ -3470,7 +3472,7 @@ class MCMCFollowUpSearch(MCMCSemiCoherentSearch, core.DeprecatedClass):
                 run_setup[i] = rs
 
                 if no_template_counting:
-                    Nstar_vals.append([1, 1, 1])
+                    Nstar_vals.append(None)
                 else:
                     Nstar = optimal_setup_functions.get_Nstar_estimate(
                         rs[1],
@@ -3576,7 +3578,7 @@ class MCMCFollowUpSearch(MCMCSemiCoherentSearch, core.DeprecatedClass):
             p0 = self._generate_initial_p0()
             p0 = self._apply_corrections_to_p0(p0)
         elif reset_p0:
-            p0 = self._get_new_p0(self.sampler)
+            p0 = self._get_new_p0()
             p0 = self._apply_corrections_to_p0(p0)
             # self._check_initial_points(p0)
         else:
