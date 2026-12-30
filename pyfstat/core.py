@@ -2495,6 +2495,8 @@ class SemiCoherentGlitchSearch(SearchForSignalWithJumps, ComputeFstat):
         twoFSum: float
             A single value of the semi-coherent summed detection statistic
             at the input parameter values.
+            Also stored as `self.twoF`
+            (and the per-detector sums as `self.twoFX`, if `self.singleFstats`).
         """
 
         args = list(args)
@@ -2513,6 +2515,7 @@ class SemiCoherentGlitchSearch(SearchForSignalWithJumps, ComputeFstat):
         )
 
         twoFSum = 0
+        twoFXSum = np.zeros(lalpulsar.PULSAR_MAX_DETECTORS)
         for i, theta_i_at_tref in enumerate(thetas):
             tstart, tend = tboundaries[i], tboundaries[i + 1]
             if tend - tstart > 1800:
@@ -2526,11 +2529,36 @@ class SemiCoherentGlitchSearch(SearchForSignalWithJumps, ComputeFstat):
                     tend=tend,
                 )
                 twoFSum += twoFVal
+                if self.singleFstats:
+                    twoFXSum += self._get_transient_single_IFO_twoFs()
+
+        # get_fullycoherent_detstat() has left the statistics of the last segment's
+        # parameters over the full data span in these attributes,
+        # so replace them by the semi-coherent sums
+        self.twoF = twoFSum
+        if self.singleFstats:
+            self.twoFX = twoFXSum
 
         if np.isfinite(twoFSum):
             return twoFSum
         else:
             return -np.inf
+
+    def _get_transient_single_IFO_twoFs(self):
+        """Per-detector 2F over the current (single-template) transient window."""
+        twoFX = np.zeros(lalpulsar.PULSAR_MAX_DETECTORS)
+        for X in range(self.FstatResults.numDetectors):
+            singleIFOmultiFatoms = utils.extract_singleIFOmultiFatoms_from_multiAtoms(
+                self.FstatResults.multiFatoms[0], X
+            )
+            FXstatMap, _ = tcw.call_compute_transient_fstat_map(
+                self.tCWFstatMapVersion,
+                self.tCWFstatMapFeatures,
+                singleIFOmultiFatoms,
+                self.windowRange,
+            )
+            twoFX[X] = np.nan_to_num(2 * FXstatMap.maxF)
+        return twoFX
 
     def compute_glitch_fstat_single(
         self, F0, F1, F2, Alpha, Delta, delta_F0, delta_F1, tglitch
