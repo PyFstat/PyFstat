@@ -183,6 +183,11 @@ def _extract_data_from_prior(prior):
                 )
         elif key not in spindown_keys:
             lims.append([prior[key], 0])
+    if "F2" in lims_keys and "F1" not in lims_keys:
+        raise ValueError(
+            "Estimating Nstar for a range in F2 with fixed F1 is not supported:"
+            " spindown terms need to be included in increasing order."
+        )
     lims = np.array(lims)
     lims_keys = np.array(lims_keys)
     base = lims[:, 0]
@@ -241,6 +246,8 @@ def get_Nstar_estimate(nsegs, tref, minStartTime, maxStartTime, prior, detector_
             lal.LIGOTimeGPS(tboundaries[j]), lal.LIGOTimeGPS(tboundaries[j + 1]), j
         )
         lal.SegListAppend(segments, seg)
+    if isinstance(detector_names, str):
+        detector_names = detector_names.split(",")
     detNames = lal.CreateStringVector(*detector_names)
     detectors = lalpulsar.MultiLALDetector()
     lalpulsar.ParseMultiLALDetector(detectors, detNames)

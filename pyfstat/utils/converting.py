@@ -148,7 +148,7 @@ def convert_h0_cosi_to_aPlus_aCross(h0, cosi):
 
     if aPlus.size == 1:
         aPlus = aPlus[0]
-    if cosi.size == 1:
+    if aCross.size == 1:
         aCross = aCross[0]
     return aPlus, aCross
 
@@ -185,8 +185,9 @@ def convert_aPlus_aCross_to_h0_cosi(aPlus, aCross):
         Cosine of the source inclination w.r.t. line of sight.
     """
 
-    aPlus = np.atleast_1d(aPlus)
-    aCross = np.atleast_1d(aCross)
+    aPlus, aCross = np.broadcast_arrays(
+        np.atleast_1d(aPlus).astype(float), np.atleast_1d(aCross).astype(float)
+    )
 
     if np.any(aPlus < 0):
         raise ValueError("not valid for aPlus<0")

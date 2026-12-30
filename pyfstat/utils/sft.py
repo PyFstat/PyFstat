@@ -207,14 +207,14 @@ def get_sft_constraints_from_tstart_duration(
     """
     SFTConstraint = lalpulsar.SFTConstraints()
 
-    if tstart is None:
-        SFTConstraint.minStartTime = None
-        SFTConstraint.maxStartTime = None
-    elif duration is None:
-        SFTConstraint.maxStartTime = None
-    else:
+    SFTConstraint.minStartTime = None
+    SFTConstraint.maxStartTime = None
+    if tstart is not None:
         SFTConstraint.minStartTime = lal.LIGOTimeGPS(tstart)
-        SFTConstraint.maxStartTime = SFTConstraint.minStartTime + duration
+        if duration is not None:
+            SFTConstraint.maxStartTime = SFTConstraint.minStartTime + duration
+    elif duration is not None:
+        logger.warning("Ignoring duration constraint, since no tstart was given.")
 
     SFTConstraint.timestamps = None  # FIXME: not currently supported
     if timestamps is not None:  # pragma: no cover

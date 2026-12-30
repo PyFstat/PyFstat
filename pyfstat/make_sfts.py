@@ -1,9 +1,9 @@
 """PyFstat tools to generate and manipulate data in the form of SFTs."""
 
 import glob
+import importlib.util
 import logging
 import os
-import pkgutil
 
 import lal
 import lalpulsar
@@ -207,8 +207,7 @@ class Writer(BaseSearchClass):
         sqrtSX: float or list or str or None, optional
             Single-sided PSD values for generating fake Gaussian noise.
             Single float or str value: use same for all detectors.
-            List or comma-separated string: must match len(detectors).
-            Detectors will be paired to list elements following alphabetical order.
+            List or comma-separated string: must match `detectors` in length and order.
         noiseSFTs: str or None, optional
             Existing SFT files on top of which signals will be injected.
             If not `None`, additional constraints can be applied
@@ -449,17 +448,19 @@ class Writer(BaseSearchClass):
             # Each key should correspond to `detectors` if given;
             # otherwise, construct detectors from the given keys.
             ifos = list(self.timestamps.keys())
-            input_timestamps = self.timestamps.values()
 
             if self.detectors is not None:
                 ifos_in_detectors = self.detectors.split(",")
-                if np.setdiff1d(ifos, ifos_in_detectors).size:  # pragma: no cover
+                if np.setxor1d(ifos, ifos_in_detectors).size:  # pragma: no cover
                     raise ValueError(
                         f"Detector names in timestamps dictionary ({ifos}) "
                         f"are inconsistent with detector names given via keyword ({ifos_in_detectors})."
                     )
+                # the timestamps files must be in the same order as the detectors
+                ifos = ifos_in_detectors
             else:
                 self.detectors = ",".join(ifos)
+            input_timestamps = [self.timestamps[ifo] for ifo in ifos]
         else:
             # Otherwise, assume it's a single list of timestamps,
             # and replicate it for each detector.
@@ -472,7 +473,7 @@ class Writer(BaseSearchClass):
             output_file = os.path.join(
                 self.outdir, f"{self.label}_timestamps_{ifos[ind]}.csv"
             )
-            np.savetxt(output_file, ts.reshape(-1, 1), fmt="%d")
+            np.savetxt(output_file, np.reshape(ts, (-1, 1)), fmt="%d")
             timestamp_files.append(output_file)
         self.timestamps = ",".join(timestamp_files)
 
@@ -821,6 +822,8 @@ class Writer(BaseSearchClass):
 
          * filename
 
+         * if using noiseSFTs, that none of them is newer than the SFTs
+
          * if injecting a signal, that the .cff file is older than the SFTs
            (but its contents should have been checked separately)
 
@@ -871,6 +874,20 @@ class Writer(BaseSearchClass):
                     self.config_file_name
                 )
             )
+
+        if self.noiseSFTs is not None:
+            noise_files = [f for p in self.noiseSFTs.split(";") for f in glob.glob(p)]
+            if np.any(
+                [
+                    os.path.getmtime(sftfile) < os.path.getmtime(noise_file)
+                    for sftfile in self.sftfilenames
+                    for noise_file in noise_files
+                ]
+            ):
+                logger.info(
+                    f"...noiseSFTs have been modified since creation of the SFT file(s). {need_new}"
+                )
+                return False
 
         logger.info("...checking new commandline against existing SFT header(s)...")
         # here we check one SFT header from each SFT file,
@@ -995,11 +1012,15 @@ class Writer(BaseSearchClass):
                 )
             )
         if self.sqrtSX:
-            cl_mfd.append('--sqrtSX="{}"'.format(self.sqrtSX))
+            sqrtSX = self.sqrtSX
+            if not np.isscalar(sqrtSX):
+                sqrtSX = ",".join([str(float(s)) for s in sqrtSX])
+            cl_mfd.append('--sqrtSX="{}"'.format(sqrtSX))
 
         if self.SFTWindowType is not None:
             cl_mfd.append('--SFTWindowType="{}"'.format(self.SFTWindowType))
-            cl_mfd.append("--SFTWindowParam={}".format(self.SFTWindowParam))
+            if self.SFTWindowParam is not None:
+                cl_mfd.append("--SFTWindowParam={}".format(self.SFTWindowParam))
         if getattr(self, "timestamps", None) is not None:
             cl_mfd.append("--timestampsFiles={}".format(self.timestamps))
         else:
@@ -1032,13 +1053,25 @@ class Writer(BaseSearchClass):
         Parameters
         ----------
         assumeSqrtSX: float, str or None, optional
-            If None, PSD is estimated from self.sftfilepath.
+            If None, use `self.sqrtSX`, unless there were also `noiseSFTs`,
+            in which case the PSD is estimated from `self.sftfilepath`.
             Else, assume this stationary per-detector noise-floor instead.
             Single float or str value: use same for all IFOs.
             Comma-separated string: must match len(self.detectors)
             and the data in self.sftfilepath.
             Detectors will be paired to list elements following alphabetical order.
         """
+        if assumeSqrtSX is None and self.noiseSFTs is None and self.sqrtSX:
+            # predict_fstat() needs one value per detector in alphabetical order
+            assumeSqrtSX = utils.parse_list_of_numbers(self.sqrtSX)
+            if len(assumeSqrtSX) > 1:
+                order = np.argsort(self.detectors.split(","))
+                assumeSqrtSX = [assumeSqrtSX[X] for X in order]
+            assumeSqrtSX = ",".join([str(s) for s in assumeSqrtSX])
+        transientWindowType = self.signal_parameters.get("transientWindowType", "none")
+        if self.signal_parameters.get("transientStartTime", None) is None:
+            # e.g. GlitchWriter, which uses windows only internally
+            transientWindowType = "none"
         twoF_expected, twoF_sigma = utils.predict_fstat(
             h0=self.signal_parameters["h0"],
             cosi=self.signal_parameters["cosi"],
@@ -1050,13 +1083,11 @@ class Writer(BaseSearchClass):
             minStartTime=self.tstart,
             duration=self.duration,
             IFOs=self.detectors,
-            assumeSqrtSX=(assumeSqrtSX or self.sqrtSX),
+            assumeSqrtSX=assumeSqrtSX,
             temporary_filename=os.path.join(self.outdir, self.label + ".tmp"),
             earth_ephem=self.earth_ephem,
             sun_ephem=self.sun_ephem,
-            transientWindowType=self.signal_parameters.get(
-                "transientWindowType", "none"
-            ),
+            transientWindowType=transientWindowType,
             transientStartTime=self.signal_parameters.get("transientStartTime", None),
             transientTau=self.signal_parameters.get("transientTau", None),
         )
@@ -1282,7 +1313,8 @@ class LineWriter(Writer):
 
         if self.SFTWindowType is not None:
             cl_mfd.append('--window="{}"'.format(self.SFTWindowType))
-            cl_mfd.append("--windowParam={}".format(self.SFTWindowParam))
+            if self.SFTWindowParam is not None:
+                cl_mfd.append("--windowParam={}".format(self.SFTWindowParam))
         cl_mfd.append("--startTime={}".format(self.tstart))
         cl_mfd.append("--duration={}".format(self.duration))
         if getattr(self, "fmin", None):
@@ -1677,7 +1709,7 @@ class FrequencyModulatedArtifactWriter(Writer):
         if os.path.isdir(self.outdir) is False:
             os.makedirs(self.outdir)
         if tref is None:
-            raise ValueError("Input `tref` not specified")
+            self.tref = self.tstart
 
         self.nsfts = int(np.ceil(self.duration / self.Tsft))
         self.calculate_fmin_Band()
@@ -1849,6 +1881,8 @@ class FrequencyModulatedArtifactWriter(Writer):
             self.linePhis[i],
             self.lineh0s[i],
             self.tmp_outdir,
+            # each SFT needs its own noise realisation
+            randSeed=self.randSeed + i if self.randSeed else None,
         )
 
     def make_data(self, num_threads=1):
@@ -1878,7 +1912,7 @@ class FrequencyModulatedArtifactWriter(Writer):
 
         logger.info("Generating SFTs")
 
-        if num_threads > 1 and pkgutil.find_loader("pathos") is not None:
+        if num_threads > 1 and importlib.util.find_spec("pathos") is not None:
             import pathos.pools
 
             logger.info("Using {} threads".format(num_threads))
@@ -1902,7 +1936,9 @@ class FrequencyModulatedArtifactWriter(Writer):
 
         self.concatenate_sft_files()
 
-    def run_makefakedata_v4(self, mid_time, lineFreq, linePhi, h0, tmp_outdir):
+    def run_makefakedata_v4(
+        self, mid_time, lineFreq, linePhi, h0, tmp_outdir, randSeed=None
+    ):
         """Generate SFT data using the MFDv4 code with the --lineFeature option."""
         cl_mfd = []
         cl_mfd.append("lalpulsar_Makefakedata_v4")
@@ -1927,8 +1963,8 @@ class FrequencyModulatedArtifactWriter(Writer):
             cl_mfd.append('--ephemEarth="{}"'.format(earth_ephem))
         if sun_ephem is not None:
             cl_mfd.append('--ephemSun="{}"'.format(sun_ephem))
-        if self.randSeed:
-            cl_mfd.append("--randSeed={}".format(self.randSeed))
+        if randSeed:
+            cl_mfd.append("--randSeed={}".format(randSeed))
         cl_mfd = " ".join(cl_mfd)
         utils.run_commandline(cl_mfd)
 
