@@ -171,3 +171,60 @@ def test_data_starting_after_minStartTime(tmp_path):
     assert search.get_semicoherent_det_stat(params=POINT) == pytest.approx(
         expected[1], rel=1e-3
     )
+
+
+@pytest.mark.parametrize("theta0_idx", [0, 1, 2])
+def test_glitch_thetas_for_all_theta0_idx(theta0_idx):
+    jumps = pyfstat.core.SearchForSignalWithJumps()
+    jumps.tref = T0 + 1.5 * DAY
+    tbounds = T0 + DAY * np.array([0, 1, 2, 4])
+    deltas = np.array([[0, 3e-6, 1e-12, 0], [0, 7e-6, -2e-12, 0]])
+    forward = jumps._calculate_thetas([0, 30.0, -1e-10, 0], deltas, tbounds)
+    thetas = jumps._calculate_thetas(
+        forward[theta0_idx], deltas, tbounds, theta0_idx=theta0_idx
+    )
+    np.testing.assert_allclose(
+        np.array(thetas)[:, 1:], np.array(forward)[:, 1:], rtol=1e-13
+    )
+
+
+@pytest.mark.parametrize("nglitch, theta0_idx", [(1, 0), (1, 1), (2, 1)])
+def test_glitch_cumulative_plot(tmp_path, nglitch, theta0_idx):
+    jumps = {"delta_F0": [4e-6, 5e-6][:nglitch], "delta_F1": [1e-12, 0][:nglitch]}
+    dtglitch = 6 * DAY * np.arange(1, nglitch + 1)
+    data = make_sfts(
+        tmp_path,
+        pyfstat.GlitchWriter,
+        detectors="H1",
+        duration=6 * DAY * (nglitch + 1),
+        dtglitch=dtglitch,
+        delta_phi=[0] * nglitch,
+        delta_F2=[0] * nglitch,
+        **jumps,
+    )
+    unif = {"type": "unif", "lower": 0, "upper": 1e-5}
+    search = mcmc(
+        pyfstat.MCMCGlitchSearch,
+        data,
+        tmp_path,
+        nglitch=nglitch,
+        theta0_idx=theta0_idx,
+        extra_prior={
+            "delta_F0": unif,
+            "delta_F1": unif,
+            "tglitch": {"type": "unif", "lower": T0, "upper": data.tend},
+        },
+    )
+    search._initiate_search_object()
+    thetas = data._calculate_thetas(data.theta, data.delta_thetas, data.tbounds)
+    search.theta_prior["F1"] = thetas[theta0_idx][2]
+    sample = [thetas[theta0_idx][1], *jumps["delta_F0"], *jumps["delta_F1"]]
+    search.samples = np.array([[*sample, *(T0 + dtglitch)]])
+    search.lnlikes = np.array([1.0])
+    ax = search.plot_cumulative_max(savefig=False)
+    assert len(ax.lines) == nglitch + 1
+    for i, line in enumerate(ax.lines):
+        params = {**POINT, "F0": thetas[i][1], "F1": thetas[i][2]}
+        assert line.get_ydata()[-1] == pytest.approx(
+            coherent_twoF(data, data.tbounds[i], data.tbounds[i + 1], params), rel=1e-2
+        )

@@ -2373,29 +2373,30 @@ class SearchForSignalWithJumps(BaseSearchClass):
 
         """
         thetas = [theta]
-        for i, dt in enumerate(delta_thetas):
-            if i < theta0_idx:
-                pre_theta_at_ith_glitch = self._shift_coefficients(
-                    thetas[0], tbounds[i + 1] - self.tref
+        # first go backwards in time from the segment for which theta is defined,
+        # undoing the jumps from the latest to the earliest one
+        for i in reversed(range(theta0_idx)):
+            post_theta_at_ith_glitch = self._shift_coefficients(
+                thetas[0], tbounds[i + 1] - self.tref
+            )
+            pre_theta_at_ith_glitch = post_theta_at_ith_glitch - delta_thetas[i]
+            thetas.insert(
+                0,
+                self._shift_coefficients(
+                    pre_theta_at_ith_glitch, self.tref - tbounds[i + 1]
+                ),
+            )
+        # then go forward in time through the remaining jumps
+        for i in range(theta0_idx, len(delta_thetas)):
+            pre_theta_at_ith_glitch = self._shift_coefficients(
+                thetas[i], tbounds[i + 1] - self.tref
+            )
+            post_theta_at_ith_glitch = pre_theta_at_ith_glitch + delta_thetas[i]
+            thetas.append(
+                self._shift_coefficients(
+                    post_theta_at_ith_glitch, self.tref - tbounds[i + 1]
                 )
-                post_theta_at_ith_glitch = pre_theta_at_ith_glitch - dt
-                thetas.insert(
-                    0,
-                    self._shift_coefficients(
-                        post_theta_at_ith_glitch, self.tref - tbounds[i + 1]
-                    ),
-                )
-
-            elif i >= theta0_idx:
-                pre_theta_at_ith_glitch = self._shift_coefficients(
-                    thetas[i], tbounds[i + 1] - self.tref
-                )
-                post_theta_at_ith_glitch = pre_theta_at_ith_glitch + dt
-                thetas.append(
-                    self._shift_coefficients(
-                        post_theta_at_ith_glitch, self.tref - tbounds[i + 1]
-                    )
-                )
+            )
         self.thetas_at_tref = thetas
         return thetas
 
