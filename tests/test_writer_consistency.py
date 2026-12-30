@@ -195,3 +195,43 @@ def test_artifact_noise_is_independent_between_sfts(artifact_args, num_threads):
 def test_artifact_default_tref(artifact_args):
     w = pyfstat.make_sfts.FrequencyModulatedArtifactWriter(h0=1, **artifact_args)
     assert w.tref == T0
+
+
+def test_amplitude_conversion_mixed_scalar_and_array():
+    h0 = np.array([1.0, 2.0, 3.0])
+    aPlus, aCross = convert_h0_cosi_to_aPlus_aCross(h0, 0.5)
+    np.testing.assert_allclose(aCross, 0.5 * h0)
+    h0_back, cosi_back = convert_aPlus_aCross_to_h0_cosi(aPlus, aCross)
+    np.testing.assert_allclose(h0_back, h0)
+    np.testing.assert_allclose(cosi_back, 0.5)
+    h0, cosi = convert_aPlus_aCross_to_h0_cosi([1.0, 2.0], 1)
+    np.testing.assert_allclose(h0, [1, 2 + np.sqrt(3)])
+    assert convert_aPlus_aCross_to_h0_cosi(1, 1) == (1, 1)
+
+
+def test_covering_band_without_ranges():
+    fkdot = np.zeros(lalpulsar.PULSAR_MAX_SPINS)
+    fkdot[0] = 30.0
+    fmin, fmax = get_covering_band(T0, T0, T0 + 86400, fkdot)
+    assert 29.99 < fmin < 30 < fmax < 30.01
+
+
+@pytest.mark.parametrize("detector_names", ["H1", ["H1"], "H1,L1"])
+def test_Nstar_estimate_input_forms(detector_names):
+    prior = {
+        "Alpha": 0.7,
+        "Delta": -0.3,
+        "F0": {"type": "unif", "lower": 30 - 1e-5, "upper": 30 + 1e-5},
+        "F1": -1e-10,
+        "F2": {"type": "unif", "lower": 0, "upper": 1e-17},
+    }
+    # searching over F2 without F1 cannot be handled by the supersky metric
+    with pytest.raises(ValueError, match="spindown"):
+        pyfstat.optimal_setup_functions.get_Nstar_estimate(
+            2, T0, T0, T0 + 20 * 86400, prior, detector_names
+        )
+    prior.update({"F1": {"type": "unif", "lower": -1e-10, "upper": 0}, "F2": 0.0})
+    Nstar = pyfstat.optimal_setup_functions.get_Nstar_estimate(
+        2, T0, T0, T0 + 20 * 86400, prior, detector_names
+    )
+    assert Nstar > 1

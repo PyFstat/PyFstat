@@ -15,7 +15,7 @@ def get_covering_band(
     tstart,
     tend,
     fkdot,
-    fkdotBand=0.0,
+    fkdotBand=None,
     maxOrbitAsini=0.0,
     minOrbitPeriod=0.0,
     maxOrbitEcc=0.0,
@@ -39,8 +39,9 @@ def get_covering_band(
         End time (in GPS seconds) for the signal evolution to consider.
     fkdot: list
         Minimum frequency and spin-downs of signals to be covered.
-    fktotBand: list
+    fkdotBand: list or None, optional
         Ranges of frequency and spin-downs of signals to be covered.
+        Default is all-zero.
     maxOrbitAsini: float, optional
         Largest orbital projected semi-major axis to be covered.
     minOrbitPeriod: float, optional
@@ -59,7 +60,7 @@ def get_covering_band(
     tend = lal.LIGOTimeGPS(tend)
     psr = lalpulsar.PulsarSpinRange()
     psr.fkdot = fkdot
-    psr.fkdotBand = fkdotBand
+    psr.fkdotBand = np.zeros(len(fkdot)) if fkdotBand is None else fkdotBand
     psr.refTime = tref
     minCoverFreq, maxCoverFreq = lalpulsar.CWSignalCoveringBand(
         tstart, tend, psr, maxOrbitAsini, minOrbitPeriod, maxOrbitEcc
