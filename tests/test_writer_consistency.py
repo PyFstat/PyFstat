@@ -68,3 +68,51 @@ def test_noise_sfts_changed(tmp_path):
         )
         floors.append(noise_floors(w.sftfilepath)["H1"])
     assert floors[1] / floors[0] == pytest.approx(3.0, rel=0.1)
+
+
+@pytest.mark.parametrize("detectors", [None, "H1,L1", "L1,H1"])
+def test_timestamps_dict_with_detectors(tmp_path, detectors):
+    timestamps = {
+        "H1": list(range(T0, T0 + 4 * TSFT, TSFT)),
+        "L1": T0 + 86400 + TSFT * np.arange(4),
+    }
+    w = make(
+        tmp_path,
+        detectors=detectors,
+        timestamps=timestamps,
+        tstart=None,
+        duration=None,
+    )
+    times = get_sft_as_arrays(w.sftfilepath)[1]
+    for IFO in timestamps:
+        np.testing.assert_array_equal(times[IFO], timestamps[IFO])
+
+
+def test_timestamps_as_python_list(tmp_path):
+    timestamps = [T0 + i * TSFT for i in range(4)]
+    w = make(
+        tmp_path,
+        detectors="H1",
+        timestamps=timestamps,
+        tstart=None,
+        duration=None,
+    )
+    times = get_sft_as_arrays(w.sftfilepath)[1]["H1"]
+    np.testing.assert_array_equal(times, timestamps)
+
+
+def test_noise_sfts_with_tstart_only(tmp_path):
+    noise = make(tmp_path, label="Noise", signal_parameters=None, F0=30.0)
+    w = make(
+        tmp_path,
+        noiseSFTs=noise.sftfilepath,
+        tstart=T0 + 40 * TSFT,
+        duration=None,
+        sqrtSX=None,
+        Band=None,
+    )
+    times = get_sft_as_arrays(w.sftfilepath)[1]["H1"]
+    np.testing.assert_array_equal(times, T0 + TSFT * np.arange(40, 48))
+    constraint = get_sft_constraints_from_tstart_duration(T0)
+    assert constraint.minStartTime == T0
+    assert constraint.maxStartTime is None

@@ -449,17 +449,19 @@ class Writer(BaseSearchClass):
             # Each key should correspond to `detectors` if given;
             # otherwise, construct detectors from the given keys.
             ifos = list(self.timestamps.keys())
-            input_timestamps = self.timestamps.values()
 
             if self.detectors is not None:
                 ifos_in_detectors = self.detectors.split(",")
-                if np.setdiff1d(ifos, ifos_in_detectors).size:  # pragma: no cover
+                if np.setxor1d(ifos, ifos_in_detectors).size:  # pragma: no cover
                     raise ValueError(
                         f"Detector names in timestamps dictionary ({ifos}) "
                         f"are inconsistent with detector names given via keyword ({ifos_in_detectors})."
                     )
+                # the timestamps files must be in the same order as the detectors
+                ifos = ifos_in_detectors
             else:
                 self.detectors = ",".join(ifos)
+            input_timestamps = [self.timestamps[ifo] for ifo in ifos]
         else:
             # Otherwise, assume it's a single list of timestamps,
             # and replicate it for each detector.
@@ -472,7 +474,7 @@ class Writer(BaseSearchClass):
             output_file = os.path.join(
                 self.outdir, f"{self.label}_timestamps_{ifos[ind]}.csv"
             )
-            np.savetxt(output_file, ts.reshape(-1, 1), fmt="%d")
+            np.savetxt(output_file, np.reshape(ts, (-1, 1)), fmt="%d")
             timestamp_files.append(output_file)
         self.timestamps = ",".join(timestamp_files)
 
