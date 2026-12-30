@@ -422,11 +422,11 @@ def init_transient_fstat_map_features(feature="lal", cudaDeviceName=None):
         logger.info("Found {} CUDA device(s).".format(num_gpus))
 
         devices = []
-        devnames = np.empty(num_gpus, dtype="S32")
+        devnames = []
         for n in range(num_gpus):
             devn = drv.Device(n)
             devices.append(devn)
-            devnames[n] = devn.name().replace(" ", "-").replace("_", "-")
+            devnames.append(devn.name().replace(" ", "-").replace("_", "-"))
             logger.info(
                 "device {}: model: {}, RAM: {}MB".format(
                     n, devnames[n], devn.total_memory() / (2.0**20)
@@ -878,7 +878,7 @@ def pycuda_compute_transient_fstat_map_rect(atomsInputMatrix, windowRange, tCWpa
     kernelfile = _get_absolute_kernel_path(kernel)
     partial_Fstat_cuda_code = cudacomp.SourceModule(open(kernelfile, "r").read())
     partial_Fstat_cuda = partial_Fstat_cuda_code.get_function(kernel)
-    partial_Fstat_cuda.prepare("PIIIIIIIIP")
+    partial_Fstat_cuda.prepare("PIIIIIIIIIP")
 
     # GPU grid setup
     blockRows = min(1024, tCWparams["N_t0Range"])
@@ -910,6 +910,7 @@ def pycuda_compute_transient_fstat_map_rect(atomsInputMatrix, windowRange, tCWpa
         windowRange.dt0,
         windowRange.tau,
         windowRange.dtau,
+        tCWparams["N_t0Range"],
         tCWparams["N_tauRange"],
         Fmn_gpu.gpudata,
     )

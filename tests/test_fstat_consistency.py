@@ -228,3 +228,57 @@ def test_glitch_cumulative_plot(tmp_path, nglitch, theta0_idx):
         assert line.get_ydata()[-1] == pytest.approx(
             coherent_twoF(data, data.tbounds[i], data.tbounds[i + 1], params), rel=1e-2
         )
+
+
+def test_cuda_rect_kernel_writes_all_rows():
+    """No GPU needed: the t0 row index must be checked against the number of t0 rows."""
+    path = pyfstat.tcw_fstat_map_funcs._get_absolute_kernel_path(
+        "cudaTransientFstatRectWindow"
+    )
+    with open(path) as f:
+        code = f.read()
+    assert "(m < N_t0Range) && (n < N_tauRange)" in code
+    assert "(m < N_tauRange)" not in code
+
+
+def test_cuda_device_name_matching(monkeypatch):
+    """Device names must be compared as str, not bytes."""
+    tcw = pyfstat.tcw_fstat_map_funcs
+
+    class FakeDevice:
+        def __init__(self, idx):
+            self.idx = idx
+
+        @staticmethod
+        def count():
+            return 1
+
+        def name(self):
+            return "NVIDIA GeForce RTX 5060"
+
+        def total_memory(self):
+            return 8 * 2**30
+
+    fake_ctx = SimpleNamespace(detach=lambda: None, pop=lambda: None, push=lambda: None)
+    fake_drv = SimpleNamespace(
+        get_version=lambda: (12, 0, 0),
+        init=lambda: None,
+        Device=FakeDevice,
+    )
+    fake_pycuda = SimpleNamespace(
+        tools=SimpleNamespace(make_default_context=lambda: fake_ctx),
+        _driver=SimpleNamespace(LogicError=RuntimeError),
+    )
+    monkeypatch.setattr(
+        tcw, "_get_transient_fstat_map_features", lambda: {"lal": True, "pycuda": True}
+    )
+    monkeypatch.setattr(tcw, "drv", fake_drv, raising=False)
+    monkeypatch.setattr(tcw, "pycuda", fake_pycuda, raising=False)
+    monkeypatch.setattr(tcw, "_print_GPU_memory_MB", lambda *args: None)
+    monkeypatch.delenv("CUDA_DEVICE", raising=False)
+
+    features, ctx = tcw.init_transient_fstat_map_features(
+        feature="pycuda", cudaDeviceName="RTX"
+    )
+    assert features["pycuda"] is True
+    assert ctx is fake_ctx
