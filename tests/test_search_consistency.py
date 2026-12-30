@@ -225,3 +225,50 @@ def test_mcmc_p_value_bounds(two_ifo_data, tmp_path):
     p_loud = search._p_val_twoFhat(600.0, [1, 1])
     assert 0.0 <= p_loud <= 1.0
     assert p_loud == 0.0
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [{"tref": T0 + DAY}, {"detectors": "H1"}, {"assumeSqrtSX": "2e-23,2e-23"}],
+)
+def test_mcmc_old_data_not_reused_for_different_setup(two_ifo_data, tmp_path, changes):
+    run_args = {
+        "plot_walkers": False,
+        "save_loudest": False,
+        "export_samples": False,
+    }
+    mcmc(pyfstat.MCMCSearch, two_ifo_data, tmp_path).run(**run_args)
+    search = mcmc(pyfstat.MCMCSearch, two_ifo_data, tmp_path)
+    search.run(**run_args)
+    assert search.old_data_is_okay_to_use
+    search = mcmc(pyfstat.MCMCSearch, two_ifo_data, tmp_path, **changes)
+    search.run(**run_args)
+    assert not search.old_data_is_okay_to_use
+
+
+def test_grid_old_data_not_reused_if_any_sft_file_is_newer(tmp_path):
+    data = make_sfts(tmp_path, duration=DAY)
+    args = {**grid_args(data, tmp_path), "clean": False}
+    pyfstat.GridSearch(**args).run()
+    search = pyfstat.GridSearch(**args)
+    search._get_input_data_array()
+    assert search.check_old_data_is_okay_to_use() is not False
+
+    newer = os.path.getmtime(search.out_file) + 10
+    os.utime(data.sftfilenames[1], (newer, newer))
+    assert search.check_old_data_is_okay_to_use() is False
+
+
+def test_mcmc_old_data_not_reused_if_any_sft_file_is_newer(tmp_path):
+    data = make_sfts(tmp_path, duration=DAY)
+    run_args = {
+        "plot_walkers": False,
+        "save_loudest": False,
+        "export_samples": False,
+    }
+    first = mcmc(pyfstat.MCMCSearch, data, tmp_path)
+    first.run(**run_args)
+    newer = os.path.getmtime(first.pickle_path) + 10
+    os.utime(data.sftfilenames[1], (newer, newer))
+    second = mcmc(pyfstat.MCMCSearch, data, tmp_path)
+    assert second._check_old_data_is_okay_to_use() is False

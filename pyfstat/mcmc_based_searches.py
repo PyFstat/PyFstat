@@ -1908,6 +1908,27 @@ class MCMCSearch(BaseSearchClass):
         )
         return d
 
+    def _get_setup_dictionary(self):
+        """Further options that change the results, needed to decide if old data can be reused."""
+        keys = [
+            "tref",
+            "sftfilepattern",
+            "detectors",
+            "theta_initial",
+            "rhohatmax",
+            "binary",
+            "BtSG",
+            "SSBprec",
+            "RngMedWindow",
+            "injectSources",
+            "assumeSqrtSX",
+            "transientWindowType",
+            "nglitch",
+        ]
+        setup = {key: repr(getattr(self, key, None)) for key in keys}
+        setup["class"] = type(self).__name__
+        return setup
+
     def _pickle_data(
         self,
         samples,
@@ -1918,6 +1939,7 @@ class MCMCSearch(BaseSearchClass):
     ):
         pickle_path = self.pickle_path if pickle_path is None else pickle_path
         d = self._get_data_dictionary_to_save()
+        d.update(self._get_setup_dictionary())
         d["samples"] = samples
         d["lnprobs"] = lnprobs
         d["lnlikes"] = lnlikes
@@ -1950,15 +1972,16 @@ class MCMCSearch(BaseSearchClass):
             return False
 
         if self.sftfilepattern is not None:
-            oldest_sft = min(
+            newest_sft = max(
                 [os.path.getmtime(f) for f in self._get_list_of_matching_sfts()]
             )
-            if os.path.getmtime(self.pickle_path) < oldest_sft:
+            if os.path.getmtime(self.pickle_path) < newest_sft:
                 logger.info("Pickled data outdates sft files")
                 return False
 
         old_d = self.get_saved_data_dictionary().copy()
         new_d = self._get_data_dictionary_to_save().copy()
+        new_d.update(self._get_setup_dictionary())
 
         old_d.pop("samples")
         old_d.pop("lnprobs")
@@ -1977,7 +2000,7 @@ class MCMCSearch(BaseSearchClass):
                 if new_d[key] != old_d[key]:
                     mod_keys.append((key, old_d[key], new_d[key]))
             else:
-                raise ValueError("Keys {} not in old dictionary".format(key))
+                mod_keys.append((key, None, new_d[key]))
 
         if len(mod_keys) == 0:
             return True

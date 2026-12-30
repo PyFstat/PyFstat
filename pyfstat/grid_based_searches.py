@@ -229,7 +229,7 @@ class GridSearch(BaseSearchClass):
 
         1. Output file with matching name found in `outdir`.
 
-        2. Output file is not older than SFT files matching `sftfilepattern`.
+        2. Output file is not older than any of the SFT files matching `sftfilepattern`.
 
         3. Parameters string in file header matches current search setup.
 
@@ -251,10 +251,10 @@ class GridSearch(BaseSearchClass):
             )
             return False
         if self.sftfilepattern is not None:
-            oldest_sft = min(
+            newest_sft = max(
                 [os.path.getmtime(f) for f in self._get_list_of_matching_sfts()]
             )
-            if os.path.getmtime(self.out_file) < oldest_sft:
+            if os.path.getmtime(self.out_file) < newest_sft:
                 logger.info(
                     "Search output data outdates sft files,"
                     + " continuing with grid search."
