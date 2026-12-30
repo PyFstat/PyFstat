@@ -116,6 +116,7 @@ class PyFstatBilbyLikelihood(bilby.Likelihood):
         constraints = _get_sft_constraints(
             minStartTime=self.pyfstat_search.minStartTime,
             maxStartTime=self.pyfstat_search.maxStartTime,
+            detectors=getattr(self.pyfstat_search, "detectors", None),
         )
         _, _, data = utils.sft.get_sft_as_arrays(
             self.pyfstat_search.sftfilepattern,
@@ -130,7 +131,8 @@ class PyFstatBilbyLikelihood(bilby.Likelihood):
         logl = 0.0
 
         for det_idx, det_name in enumerate(data):
-            power = np.abs(data[det_name]) ** 2
+            # SFTs are single precision, but strain^2 would underflow there
+            power = np.abs(data[det_name].astype(np.complex128)) ** 2
             if assumed_psds is None:
                 psd = 2.0 * periodograms[det_idx].T / search.Tsft
                 psd = _match_frequency_bins(psd, power)
@@ -172,11 +174,14 @@ class PyFstatBilbyLikelihood(bilby.Likelihood):
 # -----------------------------------------------------------------------------
 
 
-def _get_sft_constraints(minStartTime=None, maxStartTime=None):
-    if minStartTime is None and maxStartTime is None:
+def _get_sft_constraints(minStartTime=None, maxStartTime=None, detectors=None):
+    if minStartTime is None and maxStartTime is None and not detectors:
         return None
 
     constraints = lalpulsar.SFTConstraints()
+    if detectors and "," not in detectors:
+        # consistent with ComputeFstat, which ignores multi-detector constraints
+        constraints.detector = detectors
     if minStartTime is not None:
         constraints.minStartTime = lal.LIGOTimeGPS(minStartTime)
     if maxStartTime is not None:

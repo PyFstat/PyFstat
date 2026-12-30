@@ -60,6 +60,7 @@ if ptemcee.__version__ == "1.0.0":
     # This is a very ugly hack to support numpy>=1.24
     ptemcee.sampler.np.float = float
 from ptemcee import Sampler as PTSampler
+from scipy.integrate import trapezoid
 from scipy.stats import lognorm
 from tqdm import tqdm
 
@@ -1784,7 +1785,7 @@ class MCMCSearch(BaseSearchClass):
                 if self.BSGL:
                     axes[-1].set_xlabel(r"$\log_{10}\mathcal{B}_\mathrm{S/GL}$")
                 else:
-                    axes[-1].set_xlabel(r"$\widetilde{2\mathcal{F}}$")
+                    axes[-1].set_xlabel(self.tex_labels[self.output_keys[-1]])
                 axes[-1].set_ylabel(r"$\mathrm{Counts}$")
                 combined_vals = np.append(detstat_burnin, detstat)
                 if len(combined_vals) > 0:
@@ -1907,6 +1908,27 @@ class MCMCSearch(BaseSearchClass):
         )
         return d
 
+    def _get_setup_dictionary(self):
+        """Further options that change the results, needed to decide if old data can be reused."""
+        keys = [
+            "tref",
+            "sftfilepattern",
+            "detectors",
+            "theta_initial",
+            "rhohatmax",
+            "binary",
+            "BtSG",
+            "SSBprec",
+            "RngMedWindow",
+            "injectSources",
+            "assumeSqrtSX",
+            "transientWindowType",
+            "nglitch",
+        ]
+        setup = {key: repr(getattr(self, key, None)) for key in keys}
+        setup["class"] = type(self).__name__
+        return setup
+
     def _pickle_data(
         self,
         samples,
@@ -1917,6 +1939,7 @@ class MCMCSearch(BaseSearchClass):
     ):
         pickle_path = self.pickle_path if pickle_path is None else pickle_path
         d = self._get_data_dictionary_to_save()
+        d.update(self._get_setup_dictionary())
         d["samples"] = samples
         d["lnprobs"] = lnprobs
         d["lnlikes"] = lnlikes
@@ -1949,15 +1972,16 @@ class MCMCSearch(BaseSearchClass):
             return False
 
         if self.sftfilepattern is not None:
-            oldest_sft = min(
+            newest_sft = max(
                 [os.path.getmtime(f) for f in self._get_list_of_matching_sfts()]
             )
-            if os.path.getmtime(self.pickle_path) < oldest_sft:
+            if os.path.getmtime(self.pickle_path) < newest_sft:
                 logger.info("Pickled data outdates sft files")
                 return False
 
         old_d = self.get_saved_data_dictionary().copy()
         new_d = self._get_data_dictionary_to_save().copy()
+        new_d.update(self._get_setup_dictionary())
 
         old_d.pop("samples")
         old_d.pop("lnprobs")
@@ -1976,7 +2000,7 @@ class MCMCSearch(BaseSearchClass):
                 if new_d[key] != old_d[key]:
                     mod_keys.append((key, old_d[key], new_d[key]))
             else:
-                raise ValueError("Keys {} not in old dictionary".format(key))
+                mod_keys.append((key, None, new_d[key]))
 
         if len(mod_keys) == 0:
             return True
@@ -2025,16 +2049,8 @@ class MCMCSearch(BaseSearchClass):
         # For convenience, we always save a twoF column,
         # even if log10BSGL was used for the likelihood.
         detstat = np.atleast_2d(self._get_detstat_from_loglikelihood()).T
-        if self.BSGL:
-            twoF = np.zeros_like(detstat)
-            self.search.BSGL = False
-            for idx, samp in enumerate(self.samples):
-                p = self._set_point_for_evaluation(samp)
-                if isinstance(p, dict):
-                    twoF[idx] = self.search.get_det_stat(**p)
-                else:
-                    twoF[idx] = self.search.get_det_stat(*p)
-            self.search.BSGL = self.BSGL
+        if self.output_keys[-1] != "twoF":
+            twoF = np.array([[self._compute_twoF(samp)] for samp in self.samples])
             samples_out = np.concatenate((samples_out, twoF), axis=1)
         # TODO: add single-IFO F-stats?
         samples_out = np.concatenate((samples_out, detstat), axis=1)
@@ -2063,6 +2079,18 @@ class MCMCSearch(BaseSearchClass):
             self.lnlikes[idx if idx is not None else ...] - self.likelihoodcoef
         ) / self.likelihooddetstatmultiplier
 
+    def _compute_twoF(self, theta):
+        """Evaluate twoF (maxTwoF for transients) even if sampling another detection statistic."""
+        p = self._set_point_for_evaluation(theta)
+        if not isinstance(p, dict):
+            p = {"params": {key: val for key, val in zip(self.full_theta_keys, p)}}
+        BSGL, BtSG = self.search.BSGL, getattr(self.search, "BtSG", False)
+        self.search.BSGL = self.search.BtSG = False
+        try:
+            return self.search.get_det_stat(**p)
+        finally:
+            self.search.BSGL, self.search.BtSG = BSGL, BtSG
+
     def get_max_twoF(self):
         """Get the max. likelihood (loudest) sample and the compute
         its corresponding detection statistic.
@@ -2088,21 +2116,12 @@ class MCMCSearch(BaseSearchClass):
             logger.info("lnlike values contain negative infinite values")
         if any(np.isnan(self.lnlikes)):
             logger.info("lnlike values contain nan")
-        idxs = np.isfinite(self.lnlikes)
-        jmax = np.nanargmax(self.lnlikes[idxs])
+        jmax = np.argmax(np.where(np.isfinite(self.lnlikes), self.lnlikes, -np.inf))
         d = OrderedDict()
 
-        if self.BSGL:
+        if self.output_keys[-1] != "twoF":
             # need to recompute twoF at the max likelihood
-            if hasattr(self, "search") is False:
-                self._initiate_search_object()
-            p = self._set_point_for_evaluation(self.samples[jmax])
-            self.search.BSGL = False
-            if isinstance(p, dict):
-                maxtwoF = self.search.get_det_stat(**p)
-            else:
-                maxtwoF = self.search.get_det_stat(*p)
-            self.search.BSGL = self.BSGL
+            maxtwoF = self._compute_twoF(self.samples[jmax])
         else:
             # can just reuse the logl value
             maxtwoF = self._get_detstat_from_loglikelihood(jmax)
@@ -2226,8 +2245,8 @@ class MCMCSearch(BaseSearchClass):
             if method == "twoFmax":
                 f.write("MaxtwoF = {}\n".format(max_twoF))
             f.write("tref = {}\n".format(self.tref))
-            if hasattr(self, "theta0_index"):
-                f.write("theta0_index = {}\n".format(self.theta0_idx))
+            if hasattr(self, "theta0_idx"):
+                f.write("theta0_idx = {}\n".format(self.theta0_idx))
             if method in ["median", "mean"]:
                 for key, stat_d in summary_stats.items():
                     f.write(
@@ -2280,6 +2299,9 @@ class MCMCSearch(BaseSearchClass):
             transientWindowType=getattr(self, "transientWindowType", None),
             earth_ephem=self.earth_ephem,
             sun_ephem=self.sun_ephem,
+            detectors=self.detectors,
+            assumeSqrtSX=self.assumeSqrtSX,
+            RngMedWindow=self.RngMedWindow,
         )
 
     def write_prior_table(self):
@@ -2371,7 +2393,7 @@ class MCMCSearch(BaseSearchClass):
         CF_twoFmax_theta = np.array(
             [
                 [
-                    np.trapz(self._CF_twoFmax(t, twoFmax_int, ntrial), twoFmax_int)
+                    trapezoid(self._CF_twoFmax(t, twoFmax_int, ntrial), twoFmax_int)
                     for t in theta_int
                 ]
                 for ntrial in ntrials
@@ -2380,7 +2402,7 @@ class MCMCSearch(BaseSearchClass):
         CF_twoFhat_theta = np.prod(CF_twoFmax_theta, axis=0)
         pdf = (1 / (2 * np.pi)) * np.array(
             [
-                np.trapz(
+                trapezoid(
                     np.exp(-1j * theta_int * twoFhat_val) * CF_twoFhat_theta, theta_int
                 )
                 for twoFhat_val in twoFhat
@@ -2398,9 +2420,12 @@ class MCMCSearch(BaseSearchClass):
         ntrials: int, array of len Nglitch+1
             The number of trials for each glitch+1
         """
+        if twoFhat >= twoFhatmax:
+            return 0.0
         twoFhats = np.linspace(twoFhat, twoFhatmax, Npoints)
         pdf = self._pdf_twoFhat(twoFhats, self.nglitch, ntrials)
-        return np.trapz(pdf, twoFhats)
+        # numerical errors are of order 1e-9
+        return float(np.clip(trapezoid(pdf, twoFhats), 0.0, 1.0))
 
     def get_p_value(self, delta_F0=0, time_trials=0):
         """Gets the p-value for the maximum twoFhat value assuming Gaussian noise
@@ -2456,9 +2481,9 @@ class MCMCSearch(BaseSearchClass):
             mean_lnlikes = mean_lnlikes[~idxs]
             betas = betas[~idxs]
 
-        log10evidence = np.trapz(mean_lnlikes, betas) / np.log(10)
-        z1 = np.trapz(mean_lnlikes, betas)
-        z2 = np.trapz(mean_lnlikes[::-1][::2][::-1], betas[::-1][::2][::-1])
+        log10evidence = trapezoid(mean_lnlikes, betas) / np.log(10)
+        z1 = trapezoid(mean_lnlikes, betas)
+        z2 = trapezoid(mean_lnlikes[::-1][::2][::-1], betas[::-1][::2][::-1])
         log10evidence_err = np.abs(z1 - z2) / np.log(10)
 
         logger.info(
@@ -2481,7 +2506,7 @@ class MCMCSearch(BaseSearchClass):
             evidence = []
             for i in range(int(len(betas) / 2.0)):
                 min_betas.append(betas[i])
-                lnZ = np.trapz(mean_lnlikes[i:], betas[i:])
+                lnZ = trapezoid(mean_lnlikes[i:], betas[i:])
                 evidence.append(lnZ / np.log(10))
 
             ax2.semilogx(min_betas, evidence, "-o")
@@ -2656,6 +2681,9 @@ class MCMCGlitchSearch(MCMCSearch):
             nglitch=self.nglitch,
             theta0_idx=self.theta0_idx,
             injectSources=self.injectSources,
+            assumeSqrtSX=self.assumeSqrtSX,
+            SSBprec=self.SSBprec,
+            RngMedWindow=self.RngMedWindow,
             earth_ephem=self.earth_ephem,
             sun_ephem=self.sun_ephem,
             allowedMismatchFromSFTLength=self.allowedMismatchFromSFTLength,
@@ -3033,6 +3061,8 @@ class MCMCSemiCoherentSearch(MCMCSearch):
             detectors=self.detectors,
             injectSources=self.injectSources,
             assumeSqrtSX=self.assumeSqrtSX,
+            SSBprec=self.SSBprec,
+            RngMedWindow=self.RngMedWindow,
             earth_ephem=self.earth_ephem,
             sun_ephem=self.sun_ephem,
             allowedMismatchFromSFTLength=self.allowedMismatchFromSFTLength,
@@ -3198,6 +3228,8 @@ class MCMCFollowUpSearch(MCMCSemiCoherentSearch, core.DeprecatedClass):
             See `pyfstat.optimal_setup_functions.get_optimal_setup`.
         """
 
+        if not hasattr(self, "scatter_val"):
+            self.scatter_val = 1e-10  # same default as in setup_initialisation()
         self.nsegs = 1
         self._set_likelihoodcoef()
         self._initiate_search_object()
@@ -3440,7 +3472,7 @@ class MCMCFollowUpSearch(MCMCSemiCoherentSearch, core.DeprecatedClass):
                 run_setup[i] = rs
 
                 if no_template_counting:
-                    Nstar_vals.append([1, 1, 1])
+                    Nstar_vals.append(None)
                 else:
                     Nstar = optimal_setup_functions.get_Nstar_estimate(
                         rs[1],
@@ -3546,7 +3578,7 @@ class MCMCFollowUpSearch(MCMCSemiCoherentSearch, core.DeprecatedClass):
             p0 = self._generate_initial_p0()
             p0 = self._apply_corrections_to_p0(p0)
         elif reset_p0:
-            p0 = self._get_new_p0(self.sampler)
+            p0 = self._get_new_p0()
             p0 = self._apply_corrections_to_p0(p0)
             # self._check_initial_points(p0)
         else:
@@ -3576,6 +3608,18 @@ class MCMCTransientSearch(MCMCSearch):
         `unit` by which to transform by and update the units.
     """
 
+    def _set_likelihoodcoef(self):
+        """Additional constant terms to turn a detection statistic into a likelihood.
+
+        See MCMCSearch._set_likelihoodcoef for the base implementation.
+        lnBtSG is already a (natural) log-Bayes factor,
+        including the ln(70) term but computed for rhohatmax=1.
+        """
+        super()._set_likelihoodcoef()
+        if self.BtSG:
+            self.likelihooddetstatmultiplier = 1.0
+            self.likelihoodcoef = -4.0 * np.log(self.rhohatmax)
+
     def _initiate_search_object(self):
         logger.info("Setting up search object")
         if not self.transientWindowType:
@@ -3595,6 +3639,9 @@ class MCMCTransientSearch(MCMCSearch):
             BtSG=self.BtSG,
             binary=self.binary,
             injectSources=self.injectSources,
+            assumeSqrtSX=self.assumeSqrtSX,
+            SSBprec=self.SSBprec,
+            RngMedWindow=self.RngMedWindow,
             tCWFstatMapVersion=self.tCWFstatMapVersion,
             earth_ephem=self.earth_ephem,
             sun_ephem=self.sun_ephem,
@@ -3692,6 +3739,8 @@ class MCMCTransientSearch(MCMCSearch):
         self.output_keys.append("twoF")
         if self.BSGL:
             self.output_keys.append("log10BSGL")
+        elif self.BtSG:
+            self.output_keys.append("lnBtSG")
 
     def _get_savetxt_fmt_dict(self):
         fmt_dict = utils.get_doppler_params_output_format(
@@ -3704,4 +3753,6 @@ class MCMCTransientSearch(MCMCSearch):
         fmt_dict["twoF"] = self.fmt_detstat
         if self.BSGL:
             fmt_dict["log10BSGL"] = self.fmt_detstat
+        elif self.BtSG:
+            fmt_dict["lnBtSG"] = self.fmt_detstat
         return fmt_dict
