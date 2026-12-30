@@ -318,3 +318,36 @@ def test_plot_2D_key_order(two_ifo_data, tmp_path):
     fig, ax = plt.subplots()
     search.plot_1D("F0", ax=ax, savefig=True)
     plt.close(fig)
+
+
+@pytest.mark.parametrize("reading_method", ["numpy", "pandas"])
+def test_grid_file_semicoherent_and_single_template(
+    two_ifo_data, tmp_path, reading_method
+):
+    gridfile = tmp_path / "grid.txt"
+    with open(gridfile, "w") as f:
+        f.write("%% columns:\n%% freq alpha delta f1dot f2dot f3dot\n")
+        f.write("30 0.7 -0.3 -1e-10 0 0\n")
+    args = search_args(two_ifo_data)
+    search = pyfstat.SearchOverGridFile(
+        "gf",
+        str(tmp_path),
+        gridfile=str(gridfile),
+        nsegs=2,
+        reading_method=reading_method,
+        **args,
+    )
+    search.run()
+    reference = pyfstat.SemiCoherentSearch("sc", str(tmp_path), nsegs=2, **args)
+    assert search.data["twoF"][0] == pytest.approx(
+        reference.get_semicoherent_det_stat(params=POINT), rel=1e-6
+    )
+
+
+def test_transient_grid_search_without_window_max_det_stat(two_ifo_data, tmp_path):
+    search = pyfstat.TransientGridSearch(
+        **grid_args(two_ifo_data, tmp_path, label="tnowin")
+    )
+    search.run()
+    max_dict = search.get_max_det_stat()
+    assert max_dict["twoF"] == pytest.approx(search.data["twoF"][0])

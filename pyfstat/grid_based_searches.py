@@ -1010,8 +1010,10 @@ class TransientGridSearch(GridSearch):
             self.detstat = "log10BSGL"
         elif self.BtSG:
             self.detstat = "lnBtSG"
-        else:
+        elif self.transientWindowType is not None:
             self.detstat = "maxTwoF"
+        else:
+            self.detstat = "twoF"
         logger.info(f"Detection statistic set to {self.detstat}.")
         self._initiate_search_object()
         self._set_output_keys()
@@ -1368,6 +1370,13 @@ class SearchOverGridFile(TransientGridSearch):
                 " results to {}*.dat".format(self.tCWfilebase)
             )
 
+    def _initiate_search_object(self):
+        if self.nsegs > 1:
+            # transient options have already been excluded for this case
+            GridSearch._initiate_search_object(self)
+        else:
+            super()._initiate_search_object()
+
     def _read_grid_with_pandas(self):
         """Use pandas, but purely as a reading backend.
 
@@ -1441,6 +1450,7 @@ class SearchOverGridFile(TransientGridSearch):
             skip_header=nhead - 1,
             names=True,
         )
+        self.grid = np.atleast_1d(self.grid)  # for single-template files
         if len(self.grid) == 0:  # pragma: no cover
             raise IOError("Got 0-length grid.")
         logger.info(
