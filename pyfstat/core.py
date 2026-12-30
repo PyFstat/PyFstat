@@ -2254,9 +2254,7 @@ class SemiCoherentSearch(ComputeFstat):
                 twoFX_per_segment = np.nan_to_num(twoFX_per_segment, nan=0.0)
                 self.twoFX[X] = twoFX_per_segment.sum()
             if record_segments:
-                self.twoFX_per_segment[: self.FstatResults.numDetectors, :] = (
-                    twoFX_per_segment
-                )
+                self.twoFX_per_segment[X, :] = twoFX_per_segment
         return self.twoFX
 
     def get_semicoherent_log10BSGL(self):

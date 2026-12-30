@@ -130,3 +130,13 @@ def test_grid_glitch_search_output(tmp_path):
         )
     with pytest.raises(ValueError, match="absolute GPS"):
         pyfstat.GridGlitchSearch(**grid_args(data, tmp_path, tglitchs=[2 * DAY]))
+
+
+def test_semicoherent_twoFX_per_segment(two_ifo_data, tmp_path):
+    search = pyfstat.SemiCoherentSearch(
+        "sc", str(tmp_path), nsegs=2, singleFstats=True, **search_args(two_ifo_data)
+    )
+    search.get_semicoherent_det_stat(params=POINT, record_segments=True)
+    np.testing.assert_allclose(
+        search.twoFX_per_segment.sum(axis=1), search.twoFX, rtol=1e-6
+    )
