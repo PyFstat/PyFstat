@@ -351,3 +351,17 @@ def test_transient_grid_search_without_window_max_det_stat(two_ifo_data, tmp_pat
     search.run()
     max_dict = search.get_max_det_stat()
     assert max_dict["twoF"] == pytest.approx(search.data["twoF"][0])
+
+
+@pytest.mark.parametrize(
+    "label, extra",
+    [("detH1", {"detectors": "H1"}), ("sqrtSX", {"assumeSqrtSX": "2e-23,2e-23"})],
+)
+def test_generate_loudest_passes_search_options(two_ifo_data, tmp_path, label, extra):
+    search = pyfstat.GridSearch(
+        **grid_args(two_ifo_data, tmp_path, label=label, **extra)
+    )
+    search.run()
+    search.generate_loudest()
+    loudest_twoF = float(pyfstat.utils.read_par(search.loudest_file)["twoF"])
+    assert loudest_twoF == pytest.approx(search.data["twoF"][0], rel=0.02)

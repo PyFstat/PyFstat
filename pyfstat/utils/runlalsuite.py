@@ -1,3 +1,4 @@
+import glob
 import logging
 import os
 
@@ -6,6 +7,7 @@ import lalpulsar
 import numpy as np
 
 from .cli import run_commandline
+from .converting import parse_list_of_numbers
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +91,9 @@ def generate_loudest_file(
     transientWindowType=None,
     earth_ephem=None,
     sun_ephem=None,
+    detectors=None,
+    assumeSqrtSX=None,
+    RngMedWindow=None,
 ):
     """Use ComputeFstatistic_v2 executable to produce a .loudest file.
 
@@ -117,6 +122,15 @@ def generate_loudest_file(
         optional: user-set Earth ephemeris file
     sun_ephem: str or None, optional
         optional: user-set Sun ephemeris file
+    detectors: str or None, optional
+        optional: name of a single detector.
+        Since CFSv2 has no such constraint for SFT files,
+        only the matching files will be passed on.
+        (Ignored if there are several detectors, as in `ComputeFstat`.)
+    assumeSqrtSX: float, list, str or None, optional
+        optional: assume these noise floors instead of estimating them.
+    RngMedWindow: int or None, optional
+        optional: running median window size.
 
     Returns
     -------
@@ -134,6 +148,18 @@ def generate_loudest_file(
             " standard CW 2F-statistic, not the transient max2F."
         )
 
+    if detectors and "," not in detectors:
+        sft_files = [f for p in sftfilepattern.split(";") for f in glob.glob(p)]
+        sftfilepattern = ";".join(
+            [
+                f
+                for f in sft_files
+                if lalpulsar.SFTdataFind(f, None).data[0].header.name == detectors
+            ]
+        )
+    if assumeSqrtSX is not None:
+        assumeSqrtSX = ",".join([str(s) for s in parse_list_of_numbers(assumeSqrtSX)])
+
     loudest_file = os.path.join(outdir, label + ".loudest")
     cmd = "lalpulsar_ComputeFstatistic_v2"
     CFSv2_params = {
@@ -148,6 +174,8 @@ def generate_loudest_file(
         "transient-WindowType": transientWindowType,
         "ephemEarth": earth_ephem,
         "ephemSun": sun_ephem,
+        "assumeSqrtSX": assumeSqrtSX,
+        "RngMedWindow": RngMedWindow,
     }
     CFSv2_params.update({key: val for key, val in opt_params.items() if val})
     cmd += " " + " ".join([f"--{key}={val}" for key, val in CFSv2_params.items()])

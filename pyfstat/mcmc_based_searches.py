@@ -2299,6 +2299,9 @@ class MCMCSearch(BaseSearchClass):
             transientWindowType=getattr(self, "transientWindowType", None),
             earth_ephem=self.earth_ephem,
             sun_ephem=self.sun_ephem,
+            detectors=self.detectors,
+            assumeSqrtSX=self.assumeSqrtSX,
+            RngMedWindow=self.RngMedWindow,
         )
 
     def write_prior_table(self):
