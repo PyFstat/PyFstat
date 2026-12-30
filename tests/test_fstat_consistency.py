@@ -310,3 +310,33 @@ def test_cumulative_twoF_does_not_depend_on_search_setup(two_ifo_data, transient
         )
     assert search.transientWindowType == transient_args.get("transientWindowType")
     assert search.get_fullycoherent_detstat(params=POINT) == before
+
+
+def test_sqrtSX_input_forms(two_ifo_data):
+    twoFs = [
+        pyfstat.ComputeFstat(
+            assumeSqrtSX=val, **search_args(two_ifo_data)
+        ).get_fullycoherent_twoF(params=POINT)
+        for val in (1e-23, "1e-23", [1e-23, 1e-23], "1e-23,1e-23")
+    ]
+    assert len(set(twoFs)) == 1
+    onthefly = {
+        **search_args(two_ifo_data, sftfilepattern=None),
+        "assumeSqrtSX": 1e-23,
+        "injectSources": SIGNAL,
+        "singleFstats": True,
+    }
+    assert np.isfinite(
+        pyfstat.ComputeFstat(
+            detectors="H1,L1",
+            injectSqrtSX=1e-23,
+            randSeed=1,
+            **{k: v for k, v in onthefly.items() if k != "singleFstats"},
+        ).get_fullycoherent_twoF(params=POINT)
+    )
+    results = []
+    for detectors in "H1,L1", "L1,H1":
+        search = pyfstat.ComputeFstat(detectors=detectors, **onthefly)
+        search.get_fullycoherent_detstat(params=POINT)
+        results.append(dict(zip(search.detector_names, search.twoFX)))
+    assert results[0] == results[1]

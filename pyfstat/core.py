@@ -541,7 +541,8 @@ class ComputeFstat(BaseSearchClass):
                 )
             SFTCatalog = lalpulsar.SFTCatalog()
             Toverlap = 0
-            self.detector_names = self.detectors.split(",")
+            # lalpulsar orders all per-detector outputs alphabetically
+            self.detector_names = sorted(self.detectors.replace(" ", "").split(","))
             self.numDetectors = len(self.detector_names)
             detNames = lal.CreateStringVector(*[d for d in self.detector_names])
             # MakeMultiTimestamps follows the same [minStartTime,maxStartTime)
@@ -621,6 +622,18 @@ class ComputeFstat(BaseSearchClass):
             )
         )
 
+    def _parse_sqrtSX(self, sqrtSX):
+        """Get one value per detector from a number, list or comma-separated string."""
+        sqrtSX = utils.parse_list_of_numbers(sqrtSX)
+        if len(sqrtSX) == 1:
+            sqrtSX = sqrtSX * self.numDetectors
+        if len(sqrtSX) != self.numDetectors:
+            raise ValueError(
+                "Need either one sqrtSX value or as many as there are detectors"
+                f" ({len(sqrtSX)}!={self.numDetectors})"
+            )
+        return sqrtSX
+
     def _parse_Fk_key(self, key):
         try:
             k = int(key[1:])
@@ -690,7 +703,7 @@ class ComputeFstat(BaseSearchClass):
             FstatOAs.assumeSqrtSX = lalpulsar.FstatOptionalArgsDefaults.assumeSqrtSX
         else:
             mnf = lalpulsar.MultiNoiseFloor()
-            assumeSqrtSX = utils.parse_list_of_numbers(self.assumeSqrtSX)
+            assumeSqrtSX = self._parse_sqrtSX(self.assumeSqrtSX)
             mnf.sqrtSn[: len(assumeSqrtSX)] = assumeSqrtSX
             mnf.length = len(assumeSqrtSX)
             FstatOAs.assumeSqrtSX = mnf
@@ -738,13 +751,7 @@ class ComputeFstat(BaseSearchClass):
         else:
             FstatOAs.injectSources = lalpulsar.FstatOptionalArgsDefaults.injectSources
         if hasattr(self, "injectSqrtSX") and self.injectSqrtSX is not None:
-            self.injectSqrtSX = utils.parse_list_of_numbers(self.injectSqrtSX)
-            if len(self.injectSqrtSX) != len(self.detector_names):
-                raise ValueError(
-                    "injectSqrtSX must be of same length as detector_names ({}!={})".format(
-                        len(self.injectSqrtSX), len(self.detector_names)
-                    )
-                )
+            self.injectSqrtSX = self._parse_sqrtSX(self.injectSqrtSX)
             FstatOAs.injectSqrtSX = lalpulsar.MultiNoiseFloor()
             FstatOAs.injectSqrtSX.length = len(self.injectSqrtSX)
             FstatOAs.injectSqrtSX.sqrtSn[: FstatOAs.injectSqrtSX.length] = (
