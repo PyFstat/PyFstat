@@ -116,3 +116,52 @@ def test_noise_sfts_with_tstart_only(tmp_path):
     constraint = get_sft_constraints_from_tstart_duration(T0)
     assert constraint.minStartTime == T0
     assert constraint.maxStartTime is None
+
+
+@pytest.mark.parametrize("sqrtSX", ["1e-23,4e-23", [1e-23, 4e-23]])
+@pytest.mark.parametrize("detectors", ["H1,L1", "L1,H1"])
+def test_sqrtSX_order_and_prediction(tmp_path, sqrtSX, detectors):
+    w = make(
+        tmp_path,
+        sqrtSX=sqrtSX,
+        detectors=detectors,
+        signal_parameters={**SIGNAL, "h0": 2e-24},
+    )
+    floors = noise_floors(w.sftfilepath)
+    first, second = detectors.split(",")
+    assert floors[second] / floors[first] == pytest.approx(4.0, rel=0.1)
+    search = pyfstat.ComputeFstat(
+        tref=T0,
+        sftfilepattern=w.sftfilepath,
+        assumeSqrtSX=[1e-23, 4e-23] if first == "H1" else [4e-23, 1e-23],
+        minCoverFreq=29.95,
+        maxCoverFreq=30.05,
+    )
+    twoF = search.get_fullycoherent_twoF(
+        params={key: SIGNAL[key] for key in ["F0", "Alpha", "Delta"]}
+    )
+    assert w.predict_fstat() == pytest.approx(twoF, rel=0.1)
+
+
+def test_predict_fstat_with_noise_sfts_and_extra_noise(tmp_path):
+    noise = make(tmp_path, label="Noise", signal_parameters=None, F0=30.0)
+    clean = make(tmp_path, label="Inj")
+    w = make(tmp_path, noiseSFTs=noise.sftfilepath, sqrtSX=1e-25, Band=None)
+    assert w.predict_fstat() == pytest.approx(clean.predict_fstat(), rel=0.1)
+
+
+def test_glitch_writer_predict_fstat(tmp_path):
+    glitch = make(tmp_path, pyfstat.GlitchWriter, dtglitch=86400 // 2, delta_F0=1e-6)
+    assert glitch.predict_fstat() == pytest.approx(make(tmp_path).predict_fstat())
+
+
+@pytest.mark.parametrize("writer", [pyfstat.Writer, pyfstat.make_sfts.LineWriter])
+def test_window_without_parameter(tmp_path, writer):
+    signal = {**SIGNAL, "phi": 0.0}
+    make(
+        tmp_path,
+        writer,
+        SFTWindowType="hann",
+        duration=4 * TSFT,
+        signal_parameters=signal,
+    )

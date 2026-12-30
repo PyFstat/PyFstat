@@ -207,8 +207,7 @@ class Writer(BaseSearchClass):
         sqrtSX: float or list or str or None, optional
             Single-sided PSD values for generating fake Gaussian noise.
             Single float or str value: use same for all detectors.
-            List or comma-separated string: must match len(detectors).
-            Detectors will be paired to list elements following alphabetical order.
+            List or comma-separated string: must match `detectors` in length and order.
         noiseSFTs: str or None, optional
             Existing SFT files on top of which signals will be injected.
             If not `None`, additional constraints can be applied
@@ -1013,11 +1012,15 @@ class Writer(BaseSearchClass):
                 )
             )
         if self.sqrtSX:
-            cl_mfd.append('--sqrtSX="{}"'.format(self.sqrtSX))
+            sqrtSX = self.sqrtSX
+            if not np.isscalar(sqrtSX):
+                sqrtSX = ",".join([str(float(s)) for s in sqrtSX])
+            cl_mfd.append('--sqrtSX="{}"'.format(sqrtSX))
 
         if self.SFTWindowType is not None:
             cl_mfd.append('--SFTWindowType="{}"'.format(self.SFTWindowType))
-            cl_mfd.append("--SFTWindowParam={}".format(self.SFTWindowParam))
+            if self.SFTWindowParam is not None:
+                cl_mfd.append("--SFTWindowParam={}".format(self.SFTWindowParam))
         if getattr(self, "timestamps", None) is not None:
             cl_mfd.append("--timestampsFiles={}".format(self.timestamps))
         else:
@@ -1050,13 +1053,25 @@ class Writer(BaseSearchClass):
         Parameters
         ----------
         assumeSqrtSX: float, str or None, optional
-            If None, PSD is estimated from self.sftfilepath.
+            If None, use `self.sqrtSX`, unless there were also `noiseSFTs`,
+            in which case the PSD is estimated from `self.sftfilepath`.
             Else, assume this stationary per-detector noise-floor instead.
             Single float or str value: use same for all IFOs.
             Comma-separated string: must match len(self.detectors)
             and the data in self.sftfilepath.
             Detectors will be paired to list elements following alphabetical order.
         """
+        if assumeSqrtSX is None and self.noiseSFTs is None and self.sqrtSX:
+            # predict_fstat() needs one value per detector in alphabetical order
+            assumeSqrtSX = utils.parse_list_of_numbers(self.sqrtSX)
+            if len(assumeSqrtSX) > 1:
+                order = np.argsort(self.detectors.split(","))
+                assumeSqrtSX = [assumeSqrtSX[X] for X in order]
+            assumeSqrtSX = ",".join([str(s) for s in assumeSqrtSX])
+        transientWindowType = self.signal_parameters.get("transientWindowType", "none")
+        if self.signal_parameters.get("transientStartTime", None) is None:
+            # e.g. GlitchWriter, which uses windows only internally
+            transientWindowType = "none"
         twoF_expected, twoF_sigma = utils.predict_fstat(
             h0=self.signal_parameters["h0"],
             cosi=self.signal_parameters["cosi"],
@@ -1068,13 +1083,11 @@ class Writer(BaseSearchClass):
             minStartTime=self.tstart,
             duration=self.duration,
             IFOs=self.detectors,
-            assumeSqrtSX=(assumeSqrtSX or self.sqrtSX),
+            assumeSqrtSX=assumeSqrtSX,
             temporary_filename=os.path.join(self.outdir, self.label + ".tmp"),
             earth_ephem=self.earth_ephem,
             sun_ephem=self.sun_ephem,
-            transientWindowType=self.signal_parameters.get(
-                "transientWindowType", "none"
-            ),
+            transientWindowType=transientWindowType,
             transientStartTime=self.signal_parameters.get("transientStartTime", None),
             transientTau=self.signal_parameters.get("transientTau", None),
         )
@@ -1300,7 +1313,8 @@ class LineWriter(Writer):
 
         if self.SFTWindowType is not None:
             cl_mfd.append('--window="{}"'.format(self.SFTWindowType))
-            cl_mfd.append("--windowParam={}".format(self.SFTWindowParam))
+            if self.SFTWindowParam is not None:
+                cl_mfd.append("--windowParam={}".format(self.SFTWindowParam))
         cl_mfd.append("--startTime={}".format(self.tstart))
         cl_mfd.append("--duration={}".format(self.duration))
         if getattr(self, "fmin", None):
