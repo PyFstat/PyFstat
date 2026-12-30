@@ -365,3 +365,37 @@ def test_generate_loudest_passes_search_options(two_ifo_data, tmp_path, label, e
     search.generate_loudest()
     loudest_twoF = float(pyfstat.utils.read_par(search.loudest_file)["twoF"])
     assert loudest_twoF == pytest.approx(search.data["twoF"][0], rel=0.02)
+
+
+def test_bilby_noise_log_likelihood_detector_and_precision(two_ifo_data, tmp_path):
+    pytest.importorskip("bilby")
+    from pyfstat.bilby_based_searches import PyFstatBilbyLikelihood
+
+    search = mcmc(pyfstat.MCMCSearch, two_ifo_data, tmp_path, detectors="H1")
+    search._initiate_search_object()
+    lnL_H1 = PyFstatBilbyLikelihood(search).noise_log_likelihood()
+    assert np.isfinite(lnL_H1)
+
+    sqrtSX = 1e-24
+    low_noise = make_sfts(
+        tmp_path,
+        label="LowNoise",
+        detectors="H1",
+        duration=2 * DAY,
+        sqrtSX=sqrtSX,
+        signal_parameters={**SIGNAL, "h0": 0.0},
+    )
+    search_low = mcmc(
+        pyfstat.MCMCSearch, low_noise, tmp_path, label="low", assumeSqrtSX=sqrtSX
+    )
+    search_low._initiate_search_object()
+    lnL_low = PyFstatBilbyLikelihood(search_low).noise_log_likelihood()
+    arr = pyfstat.utils.get_sft_as_arrays(
+        low_noise.sftfilepath,
+        search_low.search.minCoverFreq,
+        search_low.search.maxCoverFreq,
+    )[2]["H1"].astype(np.complex128)
+    power = np.abs(arr) ** 2
+    norm = 1800.0 * sqrtSX**2 / 2.0
+    expected = float(-np.sum(power / norm + np.log(np.pi * norm)))
+    assert lnL_low == pytest.approx(expected, rel=1e-7)
