@@ -2239,12 +2239,7 @@ class SemiCoherentSearch(ComputeFstat):
             singleIFOmultiFatoms = utils.extract_singleIFOmultiFatoms_from_multiAtoms(
                 self.FstatResults.multiFatoms[0], X
             )
-            FXstatMap = lalpulsar.ComputeTransientFstatMap(
-                multiFstatAtoms=singleIFOmultiFatoms,
-                windowRange=self.semicoherentWindowRange,
-                useFReg=False,
-            )
-            twoFX_per_segment = 2 * FXstatMap.F_mn.data[:, 0]
+            twoFX_per_segment = self._get_per_segment_twoF(singleIFOmultiFatoms)
             self.twoFX[X] = twoFX_per_segment.sum()
             if np.isnan(self.twoFX[X]):
                 logger.debug(
@@ -2277,9 +2272,16 @@ class SemiCoherentSearch(ComputeFstat):
             self.log10BSGL = 0.0
         return self.log10BSGL
 
-    def _get_per_segment_twoF(self):
+    def _get_per_segment_twoF(self, multiFatoms=None):
+        if multiFatoms is None:
+            multiFatoms = self.FstatResults.multiFatoms[0]
+        # segment boundaries are set by [minStartTime,maxStartTime],
+        # which may start before the first SFT (of any or some detectors)
+        multiFatoms = utils.pad_multiFatoms_to_start_time(
+            multiFatoms, self.semicoherentWindowRange.t0
+        )
         Fmap = lalpulsar.ComputeTransientFstatMap(
-            multiFstatAtoms=self.FstatResults.multiFatoms[0],
+            multiFstatAtoms=multiFatoms,
             windowRange=self.semicoherentWindowRange,
             useFReg=False,
         )

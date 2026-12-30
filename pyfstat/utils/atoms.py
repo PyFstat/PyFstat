@@ -41,6 +41,54 @@ def extract_singleIFOmultiFatoms_from_multiAtoms(
     return singleIFOmultiFatoms
 
 
+def pad_multiFatoms_to_start_time(
+    multiAtoms: lalpulsar.MultiFstatAtomVector, tstart: int
+) -> lalpulsar.MultiFstatAtomVector:
+    """Make sure that a MultiFstatAtomVector starts no later than a given time.
+
+    ``lalpulsar.ComputeTransientFstatMap`` does its time index computations with unsigned integers,
+    so any window starting (more than half an SFT) before the first atom
+    is not truncated to the available data,
+    but wraps around to the end of it.
+    Here we avoid this by prepending a single all-zero atom at (or just before) `tstart`,
+    aligned with the time grid of the existing atoms.
+    (Any remaining gap will be filled up by ``lalpulsar`` itself.)
+
+    Parameters
+    ----------
+    multiAtoms:
+        The per-detector atoms.
+    tstart:
+        The earliest transient window start time that will be requested.
+    Returns
+    -------
+    paddedAtoms: lalpulsar.MultiFstatAtomVector
+        The unchanged input object if it already starts early enough,
+        otherwise a deep copy with one additional atom.
+    """
+    TAtom = multiAtoms.data[0].TAtom
+    t0_data = min(
+        int(atoms.data[0].timestamp) for atoms in multiAtoms.data if atoms.length > 0
+    )
+    if t0_data - int(tstart) <= TAtom // 2:
+        return multiAtoms
+    n_pad = -((int(tstart) - t0_data) // TAtom)
+    paddedAtoms = lalpulsar.CreateMultiFstatAtomVector(multiAtoms.length)
+    for X in range(multiAtoms.length):
+        src = multiAtoms.data[X]
+        offset = 1 if X == 0 else 0
+        paddedAtoms.data[X] = lalpulsar.CreateFstatAtomVector(src.length + offset)
+        dest = paddedAtoms.data[X]
+        dest.TAtom = src.TAtom
+        if offset:
+            pad_atom = lalpulsar.FstatAtom()  # all fields initialised to zero
+            pad_atom.timestamp = t0_data - n_pad * TAtom
+            dest.data[0] = pad_atom
+        for k in range(src.length):
+            dest.data[k + offset] = src.data[k]
+    return paddedAtoms
+
+
 def copy_FstatAtomVector(
     dest: lalpulsar.FstatAtomVector, src: lalpulsar.FstatAtomVector
 ):

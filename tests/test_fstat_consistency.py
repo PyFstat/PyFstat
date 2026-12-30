@@ -140,3 +140,34 @@ def test_semicoherent_twoFX_per_segment(two_ifo_data, tmp_path):
     np.testing.assert_allclose(
         search.twoFX_per_segment.sum(axis=1), search.twoFX, rtol=1e-6
     )
+
+
+def test_data_starting_after_minStartTime(tmp_path):
+    """Some or all detectors may start later than minStartTime."""
+    H1 = make_sfts(tmp_path, label="DataH", detectors="H1")
+    L1 = make_sfts(
+        tmp_path, label="DataL", detectors="L1", tstart=T0 + DAY // 2, duration=3 * DAY
+    )
+    mid = T0 + 2 * DAY
+    segments = [(T0, mid), (mid, H1.tend)]
+    expected = [
+        sum(coherent_twoF(data, *segment) for segment in segments) for data in (H1, L1)
+    ]
+    args = search_args(H1, sftfilepattern=f"{H1.sftfilepath};{L1.sftfilepath}")
+    search = pyfstat.SemiCoherentSearch("sc", str(tmp_path), nsegs=2, BSGL=True, **args)
+    search.get_semicoherent_det_stat(params=POINT)
+    np.testing.assert_allclose(search.twoFX[:2], expected, rtol=1e-3)
+    # transient-BSGL needs the late detector separately, and used to fail
+    search = pyfstat.ComputeFstat(BSGL=True, transientWindowType="rect", **args)
+    search.get_fullycoherent_detstat(params=POINT)
+    np.testing.assert_allclose(search.twoFXatMaxTwoF[:2], search.twoFX[:2], rtol=1e-3)
+    # single detector
+    search = pyfstat.SemiCoherentSearch(
+        "sc",
+        str(tmp_path),
+        nsegs=2,
+        **{**search_args(L1), "minStartTime": T0, "maxStartTime": H1.tend},
+    )
+    assert search.get_semicoherent_det_stat(params=POINT) == pytest.approx(
+        expected[1], rel=1e-3
+    )

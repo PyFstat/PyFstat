@@ -16,6 +16,8 @@ from time import time
 
 import numpy as np
 
+import pyfstat.utils as utils
+
 logger = logging.getLogger(__name__)
 
 
@@ -530,6 +532,10 @@ def call_compute_transient_fstat_map(
     if version in fstatmap_versions:
         if features[version]:
             time0 = time()
+            if windowRange.type != lalpulsar.TRANSIENT_NONE:
+                multiFstatAtoms = utils.pad_multiFatoms_to_start_time(
+                    multiFstatAtoms, windowRange.t0
+                )
             FstatMap = fstatmap_versions[version](multiFstatAtoms, windowRange, BtSG)
             timingFstatMap = time() - time0
         else:
