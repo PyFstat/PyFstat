@@ -821,6 +821,8 @@ class Writer(BaseSearchClass):
 
          * filename
 
+         * if using noiseSFTs, that none of them is newer than the SFTs
+
          * if injecting a signal, that the .cff file is older than the SFTs
            (but its contents should have been checked separately)
 
@@ -871,6 +873,20 @@ class Writer(BaseSearchClass):
                     self.config_file_name
                 )
             )
+
+        if self.noiseSFTs is not None:
+            noise_files = [f for p in self.noiseSFTs.split(";") for f in glob.glob(p)]
+            if np.any(
+                [
+                    os.path.getmtime(sftfile) < os.path.getmtime(noise_file)
+                    for sftfile in self.sftfilenames
+                    for noise_file in noise_files
+                ]
+            ):
+                logger.info(
+                    f"...noiseSFTs have been modified since creation of the SFT file(s). {need_new}"
+                )
+                return False
 
         logger.info("...checking new commandline against existing SFT header(s)...")
         # here we check one SFT header from each SFT file,
