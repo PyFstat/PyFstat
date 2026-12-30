@@ -164,6 +164,11 @@ class GridSearch(BaseSearchClass):
                 search_ranges=search_ranges,
                 detectors=self.detectors,
                 injectSources=self.injectSources,
+                assumeSqrtSX=self.assumeSqrtSX,
+                SSBprec=self.SSBprec,
+                RngMedWindow=self.RngMedWindow,
+                earth_ephem=self.earth_ephem,
+                sun_ephem=self.sun_ephem,
             )
         # make sure to overwrite the min/max starttime in case the user
         # passed None and they were read from SFTs
