@@ -60,6 +60,7 @@ if ptemcee.__version__ == "1.0.0":
     # This is a very ugly hack to support numpy>=1.24
     ptemcee.sampler.np.float = float
 from ptemcee import Sampler as PTSampler
+from scipy.integrate import trapezoid
 from scipy.stats import lognorm
 from tqdm import tqdm
 
@@ -2366,7 +2367,7 @@ class MCMCSearch(BaseSearchClass):
         CF_twoFmax_theta = np.array(
             [
                 [
-                    np.trapz(self._CF_twoFmax(t, twoFmax_int, ntrial), twoFmax_int)
+                    trapezoid(self._CF_twoFmax(t, twoFmax_int, ntrial), twoFmax_int)
                     for t in theta_int
                 ]
                 for ntrial in ntrials
@@ -2375,7 +2376,7 @@ class MCMCSearch(BaseSearchClass):
         CF_twoFhat_theta = np.prod(CF_twoFmax_theta, axis=0)
         pdf = (1 / (2 * np.pi)) * np.array(
             [
-                np.trapz(
+                trapezoid(
                     np.exp(-1j * theta_int * twoFhat_val) * CF_twoFhat_theta, theta_int
                 )
                 for twoFhat_val in twoFhat
@@ -2393,9 +2394,12 @@ class MCMCSearch(BaseSearchClass):
         ntrials: int, array of len Nglitch+1
             The number of trials for each glitch+1
         """
+        if twoFhat >= twoFhatmax:
+            return 0.0
         twoFhats = np.linspace(twoFhat, twoFhatmax, Npoints)
         pdf = self._pdf_twoFhat(twoFhats, self.nglitch, ntrials)
-        return np.trapz(pdf, twoFhats)
+        # numerical errors are of order 1e-9
+        return float(np.clip(trapezoid(pdf, twoFhats), 0.0, 1.0))
 
     def get_p_value(self, delta_F0=0, time_trials=0):
         """Gets the p-value for the maximum twoFhat value assuming Gaussian noise
@@ -2451,9 +2455,9 @@ class MCMCSearch(BaseSearchClass):
             mean_lnlikes = mean_lnlikes[~idxs]
             betas = betas[~idxs]
 
-        log10evidence = np.trapz(mean_lnlikes, betas) / np.log(10)
-        z1 = np.trapz(mean_lnlikes, betas)
-        z2 = np.trapz(mean_lnlikes[::-1][::2][::-1], betas[::-1][::2][::-1])
+        log10evidence = trapezoid(mean_lnlikes, betas) / np.log(10)
+        z1 = trapezoid(mean_lnlikes, betas)
+        z2 = trapezoid(mean_lnlikes[::-1][::2][::-1], betas[::-1][::2][::-1])
         log10evidence_err = np.abs(z1 - z2) / np.log(10)
 
         logger.info(
@@ -2476,7 +2480,7 @@ class MCMCSearch(BaseSearchClass):
             evidence = []
             for i in range(int(len(betas) / 2.0)):
                 min_betas.append(betas[i])
-                lnZ = np.trapz(mean_lnlikes[i:], betas[i:])
+                lnZ = trapezoid(mean_lnlikes[i:], betas[i:])
                 evidence.append(lnZ / np.log(10))
 
             ax2.semilogx(min_betas, evidence, "-o")

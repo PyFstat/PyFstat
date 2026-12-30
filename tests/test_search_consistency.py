@@ -199,3 +199,29 @@ def test_mcmc_max_twoF_with_infinite_likelihoods(two_ifo_data, tmp_path):
     search.lnlikes = np.array([-np.inf, 1.0, 9.0, 3.0])
     max_d, _ = search.get_max_twoF()
     assert max_d["F0"] == 2.0
+
+
+def test_mcmc_evidence(two_ifo_data, tmp_path):
+    search = mcmc(pyfstat.MCMCSearch, two_ifo_data, tmp_path)
+    search.betas = np.array([1.0, 0.5, 0.0])
+    search.all_lnlikelihood = np.array([4.0, 2.0, 0.0])[:, None, None]
+    assert search.compute_evidence()[0] == pytest.approx(2.0 / np.log(10))
+
+
+def test_mcmc_p_value_bounds(two_ifo_data, tmp_path):
+    search = mcmc(
+        pyfstat.MCMCGlitchSearch,
+        two_ifo_data,
+        tmp_path,
+        nglitch=1,
+        extra_prior={
+            "delta_F0": 0.0,
+            "delta_F1": 0.0,
+            "tglitch": float(T0 + 2 * DAY),
+        },
+    )
+    p_mid = search._p_val_twoFhat(20.0, [1, 1])
+    assert p_mid == pytest.approx(stats.chi2.sf(20.0, df=8), rel=0.05)
+    p_loud = search._p_val_twoFhat(600.0, [1, 1])
+    assert 0.0 <= p_loud <= 1.0
+    assert p_loud == 0.0
