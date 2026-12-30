@@ -1784,7 +1784,7 @@ class MCMCSearch(BaseSearchClass):
                 if self.BSGL:
                     axes[-1].set_xlabel(r"$\log_{10}\mathcal{B}_\mathrm{S/GL}$")
                 else:
-                    axes[-1].set_xlabel(r"$\widetilde{2\mathcal{F}}$")
+                    axes[-1].set_xlabel(self.tex_labels[self.output_keys[-1]])
                 axes[-1].set_ylabel(r"$\mathrm{Counts}$")
                 combined_vals = np.append(detstat_burnin, detstat)
                 if len(combined_vals) > 0:
@@ -2025,16 +2025,8 @@ class MCMCSearch(BaseSearchClass):
         # For convenience, we always save a twoF column,
         # even if log10BSGL was used for the likelihood.
         detstat = np.atleast_2d(self._get_detstat_from_loglikelihood()).T
-        if self.BSGL:
-            twoF = np.zeros_like(detstat)
-            self.search.BSGL = False
-            for idx, samp in enumerate(self.samples):
-                p = self._set_point_for_evaluation(samp)
-                if isinstance(p, dict):
-                    twoF[idx] = self.search.get_det_stat(**p)
-                else:
-                    twoF[idx] = self.search.get_det_stat(*p)
-            self.search.BSGL = self.BSGL
+        if self.output_keys[-1] != "twoF":
+            twoF = np.array([[self._compute_twoF(samp)] for samp in self.samples])
             samples_out = np.concatenate((samples_out, twoF), axis=1)
         # TODO: add single-IFO F-stats?
         samples_out = np.concatenate((samples_out, detstat), axis=1)
@@ -2063,6 +2055,18 @@ class MCMCSearch(BaseSearchClass):
             self.lnlikes[idx if idx is not None else ...] - self.likelihoodcoef
         ) / self.likelihooddetstatmultiplier
 
+    def _compute_twoF(self, theta):
+        """Evaluate twoF (maxTwoF for transients) even if sampling another detection statistic."""
+        p = self._set_point_for_evaluation(theta)
+        if not isinstance(p, dict):
+            p = {"params": {key: val for key, val in zip(self.full_theta_keys, p)}}
+        BSGL, BtSG = self.search.BSGL, getattr(self.search, "BtSG", False)
+        self.search.BSGL = self.search.BtSG = False
+        try:
+            return self.search.get_det_stat(**p)
+        finally:
+            self.search.BSGL, self.search.BtSG = BSGL, BtSG
+
     def get_max_twoF(self):
         """Get the max. likelihood (loudest) sample and the compute
         its corresponding detection statistic.
@@ -2088,21 +2092,12 @@ class MCMCSearch(BaseSearchClass):
             logger.info("lnlike values contain negative infinite values")
         if any(np.isnan(self.lnlikes)):
             logger.info("lnlike values contain nan")
-        idxs = np.isfinite(self.lnlikes)
-        jmax = np.nanargmax(self.lnlikes[idxs])
+        jmax = np.argmax(np.where(np.isfinite(self.lnlikes), self.lnlikes, -np.inf))
         d = OrderedDict()
 
-        if self.BSGL:
+        if self.output_keys[-1] != "twoF":
             # need to recompute twoF at the max likelihood
-            if hasattr(self, "search") is False:
-                self._initiate_search_object()
-            p = self._set_point_for_evaluation(self.samples[jmax])
-            self.search.BSGL = False
-            if isinstance(p, dict):
-                maxtwoF = self.search.get_det_stat(**p)
-            else:
-                maxtwoF = self.search.get_det_stat(*p)
-            self.search.BSGL = self.BSGL
+            maxtwoF = self._compute_twoF(self.samples[jmax])
         else:
             # can just reuse the logl value
             maxtwoF = self._get_detstat_from_loglikelihood(jmax)
@@ -3581,6 +3576,18 @@ class MCMCTransientSearch(MCMCSearch):
         `unit` by which to transform by and update the units.
     """
 
+    def _set_likelihoodcoef(self):
+        """Additional constant terms to turn a detection statistic into a likelihood.
+
+        See MCMCSearch._set_likelihoodcoef for the base implementation.
+        lnBtSG is already a (natural) log-Bayes factor,
+        including the ln(70) term but computed for rhohatmax=1.
+        """
+        super()._set_likelihoodcoef()
+        if self.BtSG:
+            self.likelihooddetstatmultiplier = 1.0
+            self.likelihoodcoef = -4.0 * np.log(self.rhohatmax)
+
     def _initiate_search_object(self):
         logger.info("Setting up search object")
         if not self.transientWindowType:
@@ -3700,6 +3707,8 @@ class MCMCTransientSearch(MCMCSearch):
         self.output_keys.append("twoF")
         if self.BSGL:
             self.output_keys.append("log10BSGL")
+        elif self.BtSG:
+            self.output_keys.append("lnBtSG")
 
     def _get_savetxt_fmt_dict(self):
         fmt_dict = utils.get_doppler_params_output_format(
@@ -3712,4 +3721,6 @@ class MCMCTransientSearch(MCMCSearch):
         fmt_dict["twoF"] = self.fmt_detstat
         if self.BSGL:
             fmt_dict["log10BSGL"] = self.fmt_detstat
+        elif self.BtSG:
+            fmt_dict["lnBtSG"] = self.fmt_detstat
         return fmt_dict

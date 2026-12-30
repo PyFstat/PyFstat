@@ -152,3 +152,50 @@ def test_mcmc_options_reach_the_search(two_ifo_data, tmp_path, cls, kwargs):
     search._initiate_search_object()
     for key in "assumeSqrtSX", "RngMedWindow", "SSBprec":
         assert getattr(search.search, key) == getattr(search, key)
+
+
+def test_mcmc_transient_BtSG_likelihood(two_ifo_data, tmp_path):
+    prior = {"transient_tstart": float(T0), "transient_duration": 4.0 * DAY}
+    logls = []
+    for BtSG in True, False:
+        search = mcmc(
+            pyfstat.MCMCTransientSearch,
+            two_ifo_data,
+            tmp_path,
+            BtSG=BtSG,
+            label=f"b{BtSG}",
+            extra_prior=prior,
+        )
+        search.run(plot_walkers=False, save_loudest=False)
+        logls.append([search._logl([F0], search.search) for F0 in (30.0, 30 + 5e-7)])
+        max_d, max_twoF = search.get_max_twoF()
+        assert max_twoF == pytest.approx(
+            coherent_twoF(
+                two_ifo_data, T0, two_ifo_data.tend, {**POINT, "F0": max_d["F0"]}
+            ),
+            rel=1e-3,
+        )
+    # for a single (t0,tau) template, both are the same Bayes factor
+    np.testing.assert_allclose(logls[0], logls[1], rtol=1e-4)
+
+
+def test_mcmc_BSGL_exports_twoF_including_F3(two_ifo_data, tmp_path):
+    F3 = 5e-19
+    search = mcmc(
+        pyfstat.MCMCSearch, two_ifo_data, tmp_path, BSGL=True, extra_prior={"F3": F3}
+    )
+    search.run(plot_walkers=False, save_loudest=False)
+    row = pyfstat.utils.read_txt_file_with_header(search.samples_file)[0]
+    params = {**POINT, "F0": row["F0"], "F3": F3}
+    assert row["twoF"] == pytest.approx(
+        coherent_twoF(two_ifo_data, T0, two_ifo_data.tend, params), rel=1e-3
+    )
+
+
+def test_mcmc_max_twoF_with_infinite_likelihoods(two_ifo_data, tmp_path):
+    search = mcmc(pyfstat.MCMCSearch, two_ifo_data, tmp_path)
+    search._initiate_search_object()
+    search.samples = np.arange(4.0)[:, None]
+    search.lnlikes = np.array([-np.inf, 1.0, 9.0, 3.0])
+    max_d, _ = search.get_max_twoF()
+    assert max_d["F0"] == 2.0
