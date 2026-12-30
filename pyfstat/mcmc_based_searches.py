@@ -2805,28 +2805,25 @@ class MCMCGlitchSearch(MCMCSearch):
             if key not in d:
                 d[key] = val
 
-        if self.nglitch > 1:
-            delta_F0s = [d["delta_F0_{}".format(i)] for i in range(self.nglitch)]
-            delta_F0s.insert(self.theta0_idx, 0)
-            delta_F0s = np.array(delta_F0s)
-            delta_F0s[: self.theta0_idx] *= -1
-            delta_F1s = [d["delta_F1_{}".format(i)] for i in range(self.nglitch)]
-            delta_F1s.insert(self.theta0_idx, 0)
-            delta_F1s = np.array(delta_F1s)
-            delta_F1s[: self.theta0_idx] *= -1
-            tglitches = [d["tglitch_{}".format(i)] for i in range(self.nglitch)]
-        elif self.nglitch == 1:
-            delta_F0s = [d["delta_F0"]]
-            delta_F0s.insert(self.theta0_idx, 0)
-            delta_F0s = np.array(delta_F0s)
-            delta_F0s[: self.theta0_idx] *= -1
-            delta_F1s = [d["delta_F1"]]
-            delta_F1s.insert(self.theta0_idx, 0)
-            delta_F1s = np.array(delta_F1s)
-            delta_F1s[: self.theta0_idx] *= -1
-            tglitches = [d["tglitch"]]
-
-        tboundaries = [self.minStartTime] + tglitches + [self.maxStartTime]
+        # with more than one glitch, get_max_twoF() labels the parameters by index
+        glitch_pars = {
+            key: (
+                [d[key]]
+                if self.nglitch == 1
+                else [d.get(f"{key}_{i}", d.get(key)) for i in range(self.nglitch)]
+            )
+            for key in ["delta_F0", "delta_F1", "tglitch"]
+        }
+        tboundaries = [self.minStartTime] + glitch_pars["tglitch"] + [self.maxStartTime]
+        zeros = np.zeros(self.nglitch)
+        thetas = self.search._calculate_thetas(
+            [0, d["F0"], d["F1"], d["F2"]],
+            np.array(
+                [zeros, glitch_pars["delta_F0"], glitch_pars["delta_F1"], zeros]
+            ).T,
+            tboundaries,
+            theta0_idx=self.theta0_idx,
+        )
 
         for j in range(self.nglitch + 1):
             tstart = tboundaries[j]
@@ -2834,38 +2831,15 @@ class MCMCGlitchSearch(MCMCSearch):
             if (tend - tstart) / 86400 < 5:
                 logger.info("Period too short to perform cumulative search")
                 continue
-            if j < self.theta0_idx:
-                summed_deltaF0 = np.sum(delta_F0s[j : self.theta0_idx])
-                F0_j = d["F0"] - summed_deltaF0
-                summed_deltaF1 = np.sum(delta_F1s[j : self.theta0_idx])
-                F1_j = d["F1"] - summed_deltaF1
-                actual_ts, taus, twoFs = self.search.calculate_twoF_cumulative(
-                    F0=F0_j,
-                    F1=F1_j,
-                    F2=d["F2"],
-                    Alpha=d["Alpha"],
-                    Delta=d["Delta"],
-                    tstart=tstart,
-                    tend=tend,
-                )
-
-            elif j >= self.theta0_idx:
-                summed_deltaF0 = np.sum(delta_F0s[self.theta0_idx : j + 1])
-                summed_deltaF1 = np.sum(delta_F1s[self.theta0_idx : j + 1])
-                dt = self.search.tref - d["tglitch"]
-                F0_post = d["F0"] + summed_deltaF0
-                F1_post = d["F1"] + summed_deltaF1
-                F0_j = F0_post + (summed_deltaF1 * dt)
-                F1_j = F1_post
-                actual_ts, taus, twoFs = self.search.calculate_twoF_cumulative(
-                    F0=F0_j,
-                    F1=F1_j,
-                    F2=d["F2"],
-                    Alpha=d["Alpha"],
-                    Delta=d["Delta"],
-                    tstart=tstart,
-                    tend=tend,
-                )
+            actual_ts, taus, twoFs = self.search.calculate_twoF_cumulative(
+                F0=thetas[j][1],
+                F1=thetas[j][2],
+                F2=thetas[j][3],
+                Alpha=d["Alpha"],
+                Delta=d["Delta"],
+                tstart=tstart,
+                tend=tend,
+            )
             ax.plot(actual_ts + taus, twoFs)
 
         ax.set_xlabel("GPS time")

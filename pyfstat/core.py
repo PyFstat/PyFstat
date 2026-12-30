@@ -420,7 +420,9 @@ class ComputeFstat(BaseSearchClass):
             The entry for each parameter must be a list of length 1, 2 or 3:
             [single_value], [min,max] or [min,max,step].
         injectSources : dict or str or None, optional
-            Either a dictionary of the signal parameters to inject,
+            Either a dictionary of the signal parameters to inject
+            (following the conventions of `Writer`'s `signal_parameters`,
+            including binary and transient parameters),
             or a string pointing to a .cff file defining a signal.
         injectSqrtSX : float or list or str or None, optional
             Single-sided PSD values for generating fake Gaussian noise on the fly.
@@ -541,7 +543,8 @@ class ComputeFstat(BaseSearchClass):
                 )
             SFTCatalog = lalpulsar.SFTCatalog()
             Toverlap = 0
-            self.detector_names = self.detectors.split(",")
+            # lalpulsar orders all per-detector outputs alphabetically
+            self.detector_names = sorted(self.detectors.replace(" ", "").split(","))
             self.numDetectors = len(self.detector_names)
             detNames = lal.CreateStringVector(*[d for d in self.detector_names])
             # MakeMultiTimestamps follows the same [minStartTime,maxStartTime)
@@ -621,6 +624,18 @@ class ComputeFstat(BaseSearchClass):
             )
         )
 
+    def _parse_sqrtSX(self, sqrtSX):
+        """Get one value per detector from a number, list or comma-separated string."""
+        sqrtSX = utils.parse_list_of_numbers(sqrtSX)
+        if len(sqrtSX) == 1:
+            sqrtSX = sqrtSX * self.numDetectors
+        if len(sqrtSX) != self.numDetectors:
+            raise ValueError(
+                "Need either one sqrtSX value or as many as there are detectors"
+                f" ({len(sqrtSX)}!={self.numDetectors})"
+            )
+        return sqrtSX
+
     def _parse_Fk_key(self, key):
         try:
             k = int(key[1:])
@@ -690,7 +705,7 @@ class ComputeFstat(BaseSearchClass):
             FstatOAs.assumeSqrtSX = lalpulsar.FstatOptionalArgsDefaults.assumeSqrtSX
         else:
             mnf = lalpulsar.MultiNoiseFloor()
-            assumeSqrtSX = utils.parse_list_of_numbers(self.assumeSqrtSX)
+            assumeSqrtSX = self._parse_sqrtSX(self.assumeSqrtSX)
             mnf.sqrtSn[: len(assumeSqrtSX)] = assumeSqrtSX
             mnf.length = len(assumeSqrtSX)
             FstatOAs.assumeSqrtSX = mnf
@@ -726,8 +741,22 @@ class ComputeFstat(BaseSearchClass):
             for key in self.binary_keys:
                 if key in self.injectSources:
                     setattr(PP.Doppler, key, float(self.injectSources[key]))
-            if "t0" not in self.injectSources:
-                PP.Transient.type = lalpulsar.TRANSIENT_NONE
+            PP.Transient.type = lalpulsar.TRANSIENT_NONE
+            window_types = {
+                "none": lalpulsar.TRANSIENT_NONE,
+                "rect": lalpulsar.TRANSIENT_RECTANGULAR,
+                "exp": lalpulsar.TRANSIENT_EXPONENTIAL,
+            }
+            window = self.injectSources.get("transientWindowType", "none")
+            if window not in window_types:
+                raise ValueError(
+                    f"Unknown transientWindowType '{window}' in injectSources,"
+                    f" allowed: {list(window_types)}."
+                )
+            if window != "none":
+                PP.Transient.type = window_types[window]
+                PP.Transient.t0 = int(self.injectSources["transientStartTime"])
+                PP.Transient.tau = int(self.injectSources["transientTau"])
             FstatOAs.injectSources = PPV
         elif hasattr(self, "injectSources") and isinstance(self.injectSources, str):
             logger.info(
@@ -738,13 +767,7 @@ class ComputeFstat(BaseSearchClass):
         else:
             FstatOAs.injectSources = lalpulsar.FstatOptionalArgsDefaults.injectSources
         if hasattr(self, "injectSqrtSX") and self.injectSqrtSX is not None:
-            self.injectSqrtSX = utils.parse_list_of_numbers(self.injectSqrtSX)
-            if len(self.injectSqrtSX) != len(self.detector_names):
-                raise ValueError(
-                    "injectSqrtSX must be of same length as detector_names ({}!={})".format(
-                        len(self.injectSqrtSX), len(self.detector_names)
-                    )
-                )
+            self.injectSqrtSX = self._parse_sqrtSX(self.injectSqrtSX)
             FstatOAs.injectSqrtSX = lalpulsar.MultiNoiseFloor()
             FstatOAs.injectSqrtSX.length = len(self.injectSqrtSX)
             FstatOAs.injectSqrtSX.sqrtSn[: FstatOAs.injectSqrtSX.length] = (
@@ -1283,8 +1306,10 @@ class ComputeFstat(BaseSearchClass):
         self.PulsarDopplerParams.fkdot = self._set_fkdot_from_params_dict(params)
         self.PulsarDopplerParams.Alpha = float(params["Alpha"])
         self.PulsarDopplerParams.Delta = float(params["Delta"])
-        for key in np.intersect1d(self.binary_keys, parkeys, assume_unique=True):
-            setattr(self.PulsarDopplerParams, key, float(params[key]))
+        # the struct is reused between calls, so any binary parameters
+        # which are not given need to be reset
+        for key in self.binary_keys:
+            setattr(self.PulsarDopplerParams, key, float(params.get(key, 0.0)))
 
     def get_fullycoherent_twoF(
         self,
@@ -1635,38 +1660,69 @@ class ComputeFstat(BaseSearchClass):
                     "params dictionary must not include transient parameters"
                 )
 
-        reset_old_window = None
-        if not self.transientWindowType:
-            reset_old_window = self.transientWindowType
+        # Each cumulative value is computed with a single transient window
+        # starting at tstart, ignoring any t0Band, tauBand of a transient search.
+        # We only set this up temporarily and without touching the FstatInput,
+        # so that the original search setup and any on-the-fly data stay the same.
+        old_state = {
+            key: getattr(self, key, None)
+            for key in [
+                "transientWindowType",
+                "windowRange",
+                "BtSG",
+                "whatToCompute",
+                "FstatResults",
+            ]
+        }
+        if self.transientWindowType != "exp":
             self.transientWindowType = "rect"
-            self.init_computefstatistic()
+        self.windowRange = lalpulsar.transientWindowRange_t()
+        self.windowRange.type = (
+            lalpulsar.TRANSIENT_EXPONENTIAL
+            if self.transientWindowType == "exp"
+            else lalpulsar.TRANSIENT_RECTANGULAR
+        )
+        self.windowRange.dt0 = self.windowRange.dtau = self.Tsft
+        self.BtSG = False
+        self.whatToCompute |= lalpulsar.FSTATQ_ATOMS_PER_DET
+        # existing results structs cannot be reused after changing whatToCompute
+        self.FstatResults = lalpulsar.FstatResults()
+        if not hasattr(self, "tCWFstatMapFeatures"):
+            (
+                self.tCWFstatMapFeatures,
+                self.gpu_context,
+            ) = tcw.init_transient_fstat_map_features(
+                self.tCWFstatMapVersion, self.cudaDeviceName
+            )
+        if self.BSGL and not hasattr(self, "twoFXatMaxTwoF"):
+            self.twoFXatMaxTwoF = np.zeros(lalpulsar.PULSAR_MAX_DETECTORS)
 
         tstart, tend, cumulative_durations = self._set_up_cumulative_times(
             tstart, tend, num_segments
         )
 
-        twoFs = [
-            self.get_fullycoherent_detstat(
-                tstart=tstart,
-                tend=tstart + duration,
-                F0=F0,
-                F1=F1,
-                F2=F2,
-                Alpha=Alpha,
-                Delta=Delta,
-                asini=asini,
-                period=period,
-                ecc=ecc,
-                tp=tp,
-                argp=argp,
-                params=params,
-            )
-            for duration in cumulative_durations
-        ]
-
-        if reset_old_window is not None:
-            self.transientWindowType = reset_old_window
-            self.init_computefstatistic()
+        try:
+            twoFs = [
+                self.get_fullycoherent_detstat(
+                    tstart=tstart,
+                    tend=tstart + duration,
+                    F0=F0,
+                    F1=F1,
+                    F2=F2,
+                    Alpha=Alpha,
+                    Delta=Delta,
+                    asini=asini,
+                    period=period,
+                    ecc=ecc,
+                    tp=tp,
+                    argp=argp,
+                    params=params,
+                )
+                for duration in cumulative_durations
+            ]
+        finally:
+            for key, val in old_state.items():
+                setattr(self, key, val)
 
         return tstart, cumulative_durations, np.array(twoFs)
 
@@ -2239,12 +2295,7 @@ class SemiCoherentSearch(ComputeFstat):
             singleIFOmultiFatoms = utils.extract_singleIFOmultiFatoms_from_multiAtoms(
                 self.FstatResults.multiFatoms[0], X
             )
-            FXstatMap = lalpulsar.ComputeTransientFstatMap(
-                multiFstatAtoms=singleIFOmultiFatoms,
-                windowRange=self.semicoherentWindowRange,
-                useFReg=False,
-            )
-            twoFX_per_segment = 2 * FXstatMap.F_mn.data[:, 0]
+            twoFX_per_segment = self._get_per_segment_twoF(singleIFOmultiFatoms)
             self.twoFX[X] = twoFX_per_segment.sum()
             if np.isnan(self.twoFX[X]):
                 logger.debug(
@@ -2254,9 +2305,7 @@ class SemiCoherentSearch(ComputeFstat):
                 twoFX_per_segment = np.nan_to_num(twoFX_per_segment, nan=0.0)
                 self.twoFX[X] = twoFX_per_segment.sum()
             if record_segments:
-                self.twoFX_per_segment[: self.FstatResults.numDetectors, :] = (
-                    twoFX_per_segment
-                )
+                self.twoFX_per_segment[X, :] = twoFX_per_segment
         return self.twoFX
 
     def get_semicoherent_log10BSGL(self):
@@ -2279,9 +2328,16 @@ class SemiCoherentSearch(ComputeFstat):
             self.log10BSGL = 0.0
         return self.log10BSGL
 
-    def _get_per_segment_twoF(self):
+    def _get_per_segment_twoF(self, multiFatoms=None):
+        if multiFatoms is None:
+            multiFatoms = self.FstatResults.multiFatoms[0]
+        # segment boundaries are set by [minStartTime,maxStartTime],
+        # which may start before the first SFT (of any or some detectors)
+        multiFatoms = utils.pad_multiFatoms_to_start_time(
+            multiFatoms, self.semicoherentWindowRange.t0
+        )
         Fmap = lalpulsar.ComputeTransientFstatMap(
-            multiFstatAtoms=self.FstatResults.multiFatoms[0],
+            multiFstatAtoms=multiFatoms,
             windowRange=self.semicoherentWindowRange,
             useFReg=False,
         )
@@ -2373,29 +2429,30 @@ class SearchForSignalWithJumps(BaseSearchClass):
 
         """
         thetas = [theta]
-        for i, dt in enumerate(delta_thetas):
-            if i < theta0_idx:
-                pre_theta_at_ith_glitch = self._shift_coefficients(
-                    thetas[0], tbounds[i + 1] - self.tref
+        # first go backwards in time from the segment for which theta is defined,
+        # undoing the jumps from the latest to the earliest one
+        for i in reversed(range(theta0_idx)):
+            post_theta_at_ith_glitch = self._shift_coefficients(
+                thetas[0], tbounds[i + 1] - self.tref
+            )
+            pre_theta_at_ith_glitch = post_theta_at_ith_glitch - delta_thetas[i]
+            thetas.insert(
+                0,
+                self._shift_coefficients(
+                    pre_theta_at_ith_glitch, self.tref - tbounds[i + 1]
+                ),
+            )
+        # then go forward in time through the remaining jumps
+        for i in range(theta0_idx, len(delta_thetas)):
+            pre_theta_at_ith_glitch = self._shift_coefficients(
+                thetas[i], tbounds[i + 1] - self.tref
+            )
+            post_theta_at_ith_glitch = pre_theta_at_ith_glitch + delta_thetas[i]
+            thetas.append(
+                self._shift_coefficients(
+                    post_theta_at_ith_glitch, self.tref - tbounds[i + 1]
                 )
-                post_theta_at_ith_glitch = pre_theta_at_ith_glitch - dt
-                thetas.insert(
-                    0,
-                    self._shift_coefficients(
-                        post_theta_at_ith_glitch, self.tref - tbounds[i + 1]
-                    ),
-                )
-
-            elif i >= theta0_idx:
-                pre_theta_at_ith_glitch = self._shift_coefficients(
-                    thetas[i], tbounds[i + 1] - self.tref
-                )
-                post_theta_at_ith_glitch = pre_theta_at_ith_glitch + dt
-                thetas.append(
-                    self._shift_coefficients(
-                        post_theta_at_ith_glitch, self.tref - tbounds[i + 1]
-                    )
-                )
+            )
         self.thetas_at_tref = thetas
         return thetas
 
@@ -2495,6 +2552,8 @@ class SemiCoherentGlitchSearch(SearchForSignalWithJumps, ComputeFstat):
         twoFSum: float
             A single value of the semi-coherent summed detection statistic
             at the input parameter values.
+            Also stored as `self.twoF`
+            (and the per-detector sums as `self.twoFX`, if `self.singleFstats`).
         """
 
         args = list(args)
@@ -2513,6 +2572,7 @@ class SemiCoherentGlitchSearch(SearchForSignalWithJumps, ComputeFstat):
         )
 
         twoFSum = 0
+        twoFXSum = np.zeros(lalpulsar.PULSAR_MAX_DETECTORS)
         for i, theta_i_at_tref in enumerate(thetas):
             tstart, tend = tboundaries[i], tboundaries[i + 1]
             if tend - tstart > 1800:
@@ -2526,11 +2586,36 @@ class SemiCoherentGlitchSearch(SearchForSignalWithJumps, ComputeFstat):
                     tend=tend,
                 )
                 twoFSum += twoFVal
+                if self.singleFstats:
+                    twoFXSum += self._get_transient_single_IFO_twoFs()
+
+        # get_fullycoherent_detstat() has left the statistics of the last segment's
+        # parameters over the full data span in these attributes,
+        # so replace them by the semi-coherent sums
+        self.twoF = twoFSum
+        if self.singleFstats:
+            self.twoFX = twoFXSum
 
         if np.isfinite(twoFSum):
             return twoFSum
         else:
             return -np.inf
+
+    def _get_transient_single_IFO_twoFs(self):
+        """Per-detector 2F over the current (single-template) transient window."""
+        twoFX = np.zeros(lalpulsar.PULSAR_MAX_DETECTORS)
+        for X in range(self.FstatResults.numDetectors):
+            singleIFOmultiFatoms = utils.extract_singleIFOmultiFatoms_from_multiAtoms(
+                self.FstatResults.multiFatoms[0], X
+            )
+            FXstatMap, _ = tcw.call_compute_transient_fstat_map(
+                self.tCWFstatMapVersion,
+                self.tCWFstatMapFeatures,
+                singleIFOmultiFatoms,
+                self.windowRange,
+            )
+            twoFX[X] = np.nan_to_num(2 * FXstatMap.maxF)
+        return twoFX
 
     def compute_glitch_fstat_single(
         self, F0, F1, F2, Alpha, Delta, delta_F0, delta_F1, tglitch

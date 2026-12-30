@@ -1563,7 +1563,7 @@ class GridGlitchSearch(GridSearch):
         tglitchs: tuple or None, optional
             A length 3 tuple describing the grid of glitch epochs,
             or just `[tglitch]` for a fixed value.
-            These are relative time offsets, referenced to zero at `minStartTime`.
+            These are absolute GPS times, not offsets from `minStartTime`.
         """
 
         self._set_init_params_dict(locals())
@@ -1573,6 +1573,13 @@ class GridGlitchSearch(GridSearch):
         self.input_arrays = False
         if tglitchs is None:
             raise ValueError("You must specify `tglitchs`")
+        if (minStartTime is not None and np.min(tglitchs[:2]) < minStartTime) or (
+            maxStartTime is not None and np.max(tglitchs[:2]) > maxStartTime
+        ):
+            raise ValueError(
+                f"tglitchs={tglitchs} must be absolute GPS times"
+                f" inside [{minStartTime},{maxStartTime}]."
+            )
         self.search_keys = self.default_search_keys + [
             "delta_F0",
             "delta_F1",
@@ -1598,6 +1605,7 @@ class GridGlitchSearch(GridSearch):
             minCoverFreq=self.minCoverFreq,
             maxCoverFreq=self.maxCoverFreq,
             search_ranges=search_ranges,
+            detectors=self.detectors,
             singleFstats=self.singleFstats,
             BSGL=self.BSGL,
             earth_ephem=self.earth_ephem,
@@ -1613,6 +1621,9 @@ class GridGlitchSearch(GridSearch):
         fmt_dict["delta_F1"] = self.fmt_doppler
         fmt_dict["tglitch"] = "%d"
         fmt_dict[self.detstat] = self.fmt_detstat
+        if self.search.singleFstats:
+            for IFO in self.search.detector_names:
+                fmt_dict[f"twoF{IFO}"] = self.fmt_detstat
         return fmt_dict
 
     def _get_single_cand_results(self, data, n, vals):

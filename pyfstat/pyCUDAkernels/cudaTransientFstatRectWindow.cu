@@ -6,6 +6,7 @@ __global__ void cudaTransientFstatRectWindow ( float *input,
                                                unsigned int win_dt0,
                                                unsigned int win_tau,
                                                unsigned int win_dtau,
+                                               unsigned int N_t0Range,
                                                unsigned int N_tauRange,
                                                float *Fmn
                                              )
@@ -45,7 +46,7 @@ __global__ void cudaTransientFstatRectWindow ( float *input,
    */
   for ( unsigned int n = 0; n < N_tauRange; n ++ ) {
 
-    if ( (m < N_tauRange) && (n < N_tauRange) ) {
+    if ( (m < N_t0Range) && (n < N_tauRange) ) {
 
       /* translate n into an atoms end-index
        * for this search interval [t0, t0+Tcoh],
@@ -123,7 +124,7 @@ __global__ void cudaTransientFstatRectWindow ( float *input,
       unsigned int outidx = m * N_tauRange + n;
       Fmn[outidx] = F;
 
-    } // if ( (m < N_tauRange) && (n < N_tauRange) )
+    } // if ( (m < N_t0Range) && (n < N_tauRange) )
 
   } // for ( unsigned int n = 0; n < N_tauRange; n ++ )
 
