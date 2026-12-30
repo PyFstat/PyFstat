@@ -165,3 +165,33 @@ def test_window_without_parameter(tmp_path, writer):
         duration=4 * TSFT,
         signal_parameters=signal,
     )
+
+
+@pytest.fixture
+def artifact_args(tmp_path):
+    return {
+        "label": "Art",
+        "outdir": str(tmp_path),
+        "tstart": T0,
+        "duration": 4 * TSFT,
+        "F0": 30.0001,
+        "Band": 1,
+        "Pmod_amp": 0,
+        "detectors": "H1",
+    }
+
+
+@pytest.mark.parametrize("num_threads", [1, 2])
+def test_artifact_noise_is_independent_between_sfts(artifact_args, num_threads):
+    w = pyfstat.make_sfts.FrequencyModulatedArtifactWriter(
+        h0=0, sqrtSX=1e-23, randSeed=5, **artifact_args
+    )
+    w.make_data(num_threads=num_threads)
+    data = get_sft_as_arrays(w.sftfilepath)[2]["H1"].astype(complex)
+    corr = np.abs(np.corrcoef(data.T))
+    assert np.max(corr - np.eye(len(corr))) < 0.2
+
+
+def test_artifact_default_tref(artifact_args):
+    w = pyfstat.make_sfts.FrequencyModulatedArtifactWriter(h0=1, **artifact_args)
+    assert w.tref == T0

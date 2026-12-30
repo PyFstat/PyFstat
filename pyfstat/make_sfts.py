@@ -1,9 +1,9 @@
 """PyFstat tools to generate and manipulate data in the form of SFTs."""
 
 import glob
+import importlib.util
 import logging
 import os
-import pkgutil
 
 import lal
 import lalpulsar
@@ -1709,7 +1709,7 @@ class FrequencyModulatedArtifactWriter(Writer):
         if os.path.isdir(self.outdir) is False:
             os.makedirs(self.outdir)
         if tref is None:
-            raise ValueError("Input `tref` not specified")
+            self.tref = self.tstart
 
         self.nsfts = int(np.ceil(self.duration / self.Tsft))
         self.calculate_fmin_Band()
@@ -1881,6 +1881,8 @@ class FrequencyModulatedArtifactWriter(Writer):
             self.linePhis[i],
             self.lineh0s[i],
             self.tmp_outdir,
+            # each SFT needs its own noise realisation
+            randSeed=self.randSeed + i if self.randSeed else None,
         )
 
     def make_data(self, num_threads=1):
@@ -1910,7 +1912,7 @@ class FrequencyModulatedArtifactWriter(Writer):
 
         logger.info("Generating SFTs")
 
-        if num_threads > 1 and pkgutil.find_loader("pathos") is not None:
+        if num_threads > 1 and importlib.util.find_spec("pathos") is not None:
             import pathos.pools
 
             logger.info("Using {} threads".format(num_threads))
@@ -1934,7 +1936,9 @@ class FrequencyModulatedArtifactWriter(Writer):
 
         self.concatenate_sft_files()
 
-    def run_makefakedata_v4(self, mid_time, lineFreq, linePhi, h0, tmp_outdir):
+    def run_makefakedata_v4(
+        self, mid_time, lineFreq, linePhi, h0, tmp_outdir, randSeed=None
+    ):
         """Generate SFT data using the MFDv4 code with the --lineFeature option."""
         cl_mfd = []
         cl_mfd.append("lalpulsar_Makefakedata_v4")
@@ -1959,8 +1963,8 @@ class FrequencyModulatedArtifactWriter(Writer):
             cl_mfd.append('--ephemEarth="{}"'.format(earth_ephem))
         if sun_ephem is not None:
             cl_mfd.append('--ephemSun="{}"'.format(sun_ephem))
-        if self.randSeed:
-            cl_mfd.append("--randSeed={}".format(self.randSeed))
+        if randSeed:
+            cl_mfd.append("--randSeed={}".format(randSeed))
         cl_mfd = " ".join(cl_mfd)
         utils.run_commandline(cl_mfd)
 
