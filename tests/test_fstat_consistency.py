@@ -290,3 +290,23 @@ def test_binary_parameters_are_reset(two_ifo_data):
     binary = {"asini": 0.1, "period": 5 * DAY, "tp": T0, "ecc": 0.0, "argp": 0.0}
     assert search.get_fullycoherent_twoF(params={**POINT, **binary}) < 0.5 * isolated
     assert search.get_fullycoherent_twoF(params=POINT) == isolated
+
+
+@pytest.mark.parametrize(
+    "transient_args",
+    [
+        {},
+        {"transientWindowType": "rect", "t0Band": DAY, "tauBand": DAY},
+        {"transientWindowType": "rect", "BtSG": True},
+    ],
+)
+def test_cumulative_twoF_does_not_depend_on_search_setup(two_ifo_data, transient_args):
+    search = pyfstat.ComputeFstat(**search_args(two_ifo_data), **transient_args)
+    before = search.get_fullycoherent_detstat(params=POINT)
+    _, durations, twoFs = search.calculate_twoF_cumulative(params=POINT, num_segments=3)
+    for duration, twoF in zip(durations, twoFs):
+        assert twoF == pytest.approx(
+            coherent_twoF(two_ifo_data, T0, T0 + duration), rel=0.02
+        )
+    assert search.transientWindowType == transient_args.get("transientWindowType")
+    assert search.get_fullycoherent_detstat(params=POINT) == before

@@ -1637,38 +1637,69 @@ class ComputeFstat(BaseSearchClass):
                     "params dictionary must not include transient parameters"
                 )
 
-        reset_old_window = None
-        if not self.transientWindowType:
-            reset_old_window = self.transientWindowType
+        # Each cumulative value is computed with a single transient window
+        # starting at tstart, ignoring any t0Band, tauBand of a transient search.
+        # We only set this up temporarily and without touching the FstatInput,
+        # so that the original search setup and any on-the-fly data stay the same.
+        old_state = {
+            key: getattr(self, key, None)
+            for key in [
+                "transientWindowType",
+                "windowRange",
+                "BtSG",
+                "whatToCompute",
+                "FstatResults",
+            ]
+        }
+        if self.transientWindowType != "exp":
             self.transientWindowType = "rect"
-            self.init_computefstatistic()
+        self.windowRange = lalpulsar.transientWindowRange_t()
+        self.windowRange.type = (
+            lalpulsar.TRANSIENT_EXPONENTIAL
+            if self.transientWindowType == "exp"
+            else lalpulsar.TRANSIENT_RECTANGULAR
+        )
+        self.windowRange.dt0 = self.windowRange.dtau = self.Tsft
+        self.BtSG = False
+        self.whatToCompute |= lalpulsar.FSTATQ_ATOMS_PER_DET
+        # existing results structs cannot be reused after changing whatToCompute
+        self.FstatResults = lalpulsar.FstatResults()
+        if not hasattr(self, "tCWFstatMapFeatures"):
+            (
+                self.tCWFstatMapFeatures,
+                self.gpu_context,
+            ) = tcw.init_transient_fstat_map_features(
+                self.tCWFstatMapVersion, self.cudaDeviceName
+            )
+        if self.BSGL and not hasattr(self, "twoFXatMaxTwoF"):
+            self.twoFXatMaxTwoF = np.zeros(lalpulsar.PULSAR_MAX_DETECTORS)
 
         tstart, tend, cumulative_durations = self._set_up_cumulative_times(
             tstart, tend, num_segments
         )
 
-        twoFs = [
-            self.get_fullycoherent_detstat(
-                tstart=tstart,
-                tend=tstart + duration,
-                F0=F0,
-                F1=F1,
-                F2=F2,
-                Alpha=Alpha,
-                Delta=Delta,
-                asini=asini,
-                period=period,
-                ecc=ecc,
-                tp=tp,
-                argp=argp,
-                params=params,
-            )
-            for duration in cumulative_durations
-        ]
-
-        if reset_old_window is not None:
-            self.transientWindowType = reset_old_window
-            self.init_computefstatistic()
+        try:
+            twoFs = [
+                self.get_fullycoherent_detstat(
+                    tstart=tstart,
+                    tend=tstart + duration,
+                    F0=F0,
+                    F1=F1,
+                    F2=F2,
+                    Alpha=Alpha,
+                    Delta=Delta,
+                    asini=asini,
+                    period=period,
+                    ecc=ecc,
+                    tp=tp,
+                    argp=argp,
+                    params=params,
+                )
+                for duration in cumulative_durations
+            ]
+        finally:
+            for key, val in old_state.items():
+                setattr(self, key, val)
 
         return tstart, cumulative_durations, np.array(twoFs)
 
