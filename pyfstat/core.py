@@ -1283,8 +1283,10 @@ class ComputeFstat(BaseSearchClass):
         self.PulsarDopplerParams.fkdot = self._set_fkdot_from_params_dict(params)
         self.PulsarDopplerParams.Alpha = float(params["Alpha"])
         self.PulsarDopplerParams.Delta = float(params["Delta"])
-        for key in np.intersect1d(self.binary_keys, parkeys, assume_unique=True):
-            setattr(self.PulsarDopplerParams, key, float(params[key]))
+        # the struct is reused between calls, so any binary parameters
+        # which are not given need to be reset
+        for key in self.binary_keys:
+            setattr(self.PulsarDopplerParams, key, float(params.get(key, 0.0)))
 
     def get_fullycoherent_twoF(
         self,

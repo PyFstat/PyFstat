@@ -282,3 +282,11 @@ def test_cuda_device_name_matching(monkeypatch):
     )
     assert features["pycuda"] is True
     assert ctx is fake_ctx
+
+
+def test_binary_parameters_are_reset(two_ifo_data):
+    search = pyfstat.ComputeFstat(**search_args(two_ifo_data))
+    isolated = search.get_fullycoherent_twoF(params=POINT)
+    binary = {"asini": 0.1, "period": 5 * DAY, "tp": T0, "ecc": 0.0, "argp": 0.0}
+    assert search.get_fullycoherent_twoF(params={**POINT, **binary}) < 0.5 * isolated
+    assert search.get_fullycoherent_twoF(params=POINT) == isolated
