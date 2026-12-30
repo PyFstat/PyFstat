@@ -420,7 +420,9 @@ class ComputeFstat(BaseSearchClass):
             The entry for each parameter must be a list of length 1, 2 or 3:
             [single_value], [min,max] or [min,max,step].
         injectSources : dict or str or None, optional
-            Either a dictionary of the signal parameters to inject,
+            Either a dictionary of the signal parameters to inject
+            (following the conventions of `Writer`'s `signal_parameters`,
+            including binary and transient parameters),
             or a string pointing to a .cff file defining a signal.
         injectSqrtSX : float or list or str or None, optional
             Single-sided PSD values for generating fake Gaussian noise on the fly.
@@ -739,8 +741,22 @@ class ComputeFstat(BaseSearchClass):
             for key in self.binary_keys:
                 if key in self.injectSources:
                     setattr(PP.Doppler, key, float(self.injectSources[key]))
-            if "t0" not in self.injectSources:
-                PP.Transient.type = lalpulsar.TRANSIENT_NONE
+            PP.Transient.type = lalpulsar.TRANSIENT_NONE
+            window_types = {
+                "none": lalpulsar.TRANSIENT_NONE,
+                "rect": lalpulsar.TRANSIENT_RECTANGULAR,
+                "exp": lalpulsar.TRANSIENT_EXPONENTIAL,
+            }
+            window = self.injectSources.get("transientWindowType", "none")
+            if window not in window_types:
+                raise ValueError(
+                    f"Unknown transientWindowType '{window}' in injectSources,"
+                    f" allowed: {list(window_types)}."
+                )
+            if window != "none":
+                PP.Transient.type = window_types[window]
+                PP.Transient.t0 = int(self.injectSources["transientStartTime"])
+                PP.Transient.tau = int(self.injectSources["transientTau"])
             FstatOAs.injectSources = PPV
         elif hasattr(self, "injectSources") and isinstance(self.injectSources, str):
             logger.info(

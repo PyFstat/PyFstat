@@ -340,3 +340,21 @@ def test_sqrtSX_input_forms(two_ifo_data):
         search.get_fullycoherent_detstat(params=POINT)
         results.append(dict(zip(search.detector_names, search.twoFX)))
     assert results[0] == results[1]
+
+
+def test_onthefly_transient_injection(two_ifo_data):
+    args = search_args(
+        two_ifo_data, sftfilepattern=None, detectors="H1", assumeSqrtSX=1e-23
+    )
+    transient = {
+        "transientWindowType": "rect",
+        "transientStartTime": T0,
+        "transientTau": 2 * DAY,
+    }
+    search = pyfstat.ComputeFstat(
+        injectSources={**SIGNAL, **transient}, transientWindowType="rect", **args
+    )
+    first = search.get_fullycoherent_detstat(params=POINT, tend=T0 + 2 * DAY)
+    second = search.get_fullycoherent_detstat(params=POINT, tstart=T0 + 2 * DAY)
+    assert first > 1000
+    assert second < 1
